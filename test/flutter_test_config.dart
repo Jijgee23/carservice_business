@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:carservice_business/core/network/api_client.dart';
+import 'package:carservice_business/core/network/system_api_client.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -58,6 +59,8 @@ Future<void> testExecutable(FutureOr<void> Function() testMain) async {
   dotenv.loadFromString(envString: 'BASE_URL=http://fake-api-backend.test/api/v1/');
 
   ApiService.instance.dio.interceptors.insert(0, FakeApiBackend.instance);
+  // The system realm's client is a second singleton with the same hazard.
+  SystemApiService.instance.dio.interceptors.insert(0, FakeApiBackend.instance);
 
   await testMain();
 }

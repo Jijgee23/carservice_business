@@ -8,6 +8,7 @@ import 'package:carservice_business/core/services/auth_storage.dart';
 import 'package:carservice_business/core/services/device_service.dart';
 import 'package:carservice_business/core/services/notification_service.dart';
 import 'package:carservice_business/core/services/saved_login_store.dart';
+import 'package:carservice_business/core/services/system_session_store.dart';
 import 'package:carservice_business/core/services/legal_consent_store.dart';
 import 'package:carservice_business/firebase_options.dart';
 import 'package:carservice_business/core/widgets/screens/error_screens.dart';
@@ -56,6 +57,8 @@ Future appIniter() async {
   await Hive.initFlutter();
   await initializeDateFormatting('mn');
   await Authenticator.init();
+  // The system realm's own session (platform admin / System ажилтан).
+  await SystemSessionStore.init();
   // Last signed-in identifier, prefilled on the login page.
   await HiveSavedLoginStore.init();
   // Sign-outs made offline, sent to the server once back online.

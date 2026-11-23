@@ -55,6 +55,7 @@ class _LoginScreenState extends State<LoginScreen> {
                 subtitle: switch (auth.step) {
                   LoginStep.password => 'Нууц үгээ оруулаад нэвтэрнэ үү.',
                   LoginStep.notRegistered => 'Энэ дугаар, имэйл системд бүртгэлгүй байна.',
+                  LoginStep.systemPassword => 'Системийн ажилтны нууц үгээ оруулна уу.',
                   _ => 'Утасны дугаар эсвэл имэйлээрээ нэвтэрнэ үү.',
                 },
                 child: AnimatedSwitcher(
@@ -73,6 +74,11 @@ class _LoginScreenState extends State<LoginScreen> {
                         onToggle: () => setState(() => _obscurePassword = !_obscurePassword),
                       ),
                       LoginStep.notRegistered => _NotRegisteredStep(auth: auth),
+                      LoginStep.systemPassword => _SystemPasswordStep(
+                        auth: auth,
+                        obscure: _obscurePassword,
+                        onToggle: () => setState(() => _obscurePassword = !_obscurePassword),
+                      ),
                       _ => _IdentifierStep(auth: auth),
                     },
                   ),
@@ -435,6 +441,51 @@ class _PasswordStep extends StatelessWidget {
   }
 }
 
+/// System-realm sign-in (platform admin / «System ажилтан»): the email the
+/// tenant API did not know, plus a password. No "forgot password" here — the
+/// platform admin resets a staff member's password.
+class _SystemPasswordStep extends StatelessWidget {
+  const _SystemPasswordStep({required this.auth, required this.obscure, required this.onToggle});
+
+  final AuthController auth;
+  final bool obscure;
+  final VoidCallback onToggle;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const AuthFieldLabel('Имэйл'),
+        const SizedBox(height: 8),
+        _IdentifierField(auth: auth),
+        const SizedBox(height: 16),
+        const AuthFieldLabel('Нууц үг'),
+        const SizedBox(height: 8),
+        AuthPasswordField(
+          fieldKey: const ValueKey('system_login_password_field'),
+          controller: auth.passwordCtrl,
+          obscure: obscure,
+          onToggle: onToggle,
+          autofocus: true,
+          hint: '••••••••',
+          autofillHints: const [AutofillHints.password],
+          onChanged: (_) => auth.clearError(),
+          onSubmitted: () => auth.loading ? null : auth.loginSystem(),
+        ),
+        AuthErrorBanner(text: auth.errorText),
+        const SizedBox(height: 12),
+        AuthPrimaryButton(
+          key: const ValueKey('system_login_submit'),
+          label: 'Нэвтрэх',
+          loading: auth.loading,
+          onPressed: auth.loginSystem,
+        ),
+      ],
+    );
+  }
+}
+
 /// The identifier already checked by the server, shown like a filled field;
 /// "Солих" goes back to step 1.
 class _IdentifierField extends StatelessWidget {
@@ -582,6 +633,26 @@ class _NotRegisteredStep extends StatelessWidget {
             ),
           ],
         ),
+        // The platform's own staff sign in here too (separate realm): offered
+        // for an email only, and it never says whether such an admin exists.
+        // One fixed-height line (not a Wrap): the sheet sizes itself from
+        // intrinsic heights, which under-count a Wrap that breaks lines.
+        if (!phone)
+          Center(
+            child: TextButton(
+              key: const ValueKey('login_not_registered_system'),
+              onPressed: auth.loading ? null : auth.startSystemLogin,
+              style: TextButton.styleFrom(
+                foregroundColor: t.accent,
+                minimumSize: const Size(0, 44),
+                padding: const EdgeInsets.symmetric(horizontal: 6),
+              ),
+              child: const Text(
+                'Системийн ажилтан уу? Нэвтрэх',
+                style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+              ),
+            ),
+          ),
       ],
     );
   }

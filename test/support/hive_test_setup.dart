@@ -35,4 +35,8 @@ Future<void> openTestHiveBoxes() async {
   if (!Hive.isBoxOpen('device')) {
     await Hive.openBox('device', bytes: Uint8List(0));
   }
+  // The system realm's session (`SystemSessionStore`).
+  if (!Hive.isBoxOpen('system_auth')) {
+    await Hive.openBox<String>('system_auth', bytes: Uint8List(0));
+  }
 }

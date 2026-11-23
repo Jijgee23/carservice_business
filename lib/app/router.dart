@@ -28,6 +28,7 @@ import 'package:carservice_business/features/overview/presentation/screens/home_
 import 'package:carservice_business/features/profile/presentation/screens/account_closure_screen.dart';
 import 'package:carservice_business/features/profile/presentation/screens/change_password_screen.dart';
 import 'package:carservice_business/features/profile/presentation/screens/edit_profile_screen.dart';
+import 'package:carservice_business/features/system/presentation/screens/system_tenant_list_screen.dart';
 import 'package:carservice_business/features/profile/presentation/screens/profile_screen.dart';
 import 'package:carservice_business/features/profile/presentation/screens/sessions_screen.dart';
 import 'package:carservice_business/features/reports/presentation/screens/reports_screen.dart';
@@ -83,6 +84,10 @@ class AppRoutes {
   static const splash = '/splash';
   static const login = '/login';
   static const locked = '/locked';
+
+  /// Home of the system realm (platform admin / «System ажилтан»): the tenant
+  /// list. A system session lives only under this path — see [_redirect].
+  static const system = '/system';
 
   /// Accept the terms — every signed-in user who has not, yet (see
   /// [LegalConsentStore]).
@@ -175,6 +180,9 @@ GoRouter buildRouter(AuthController authController) {
         path: AppRoutes.locked,
         builder: (_, _) => const SubscriptionLockedScreen(),
       ),
+      // System realm: its detail / form / password screens are pushed from
+      // this one, so a single route is all the router needs to know.
+      GoRoute(path: AppRoutes.system, builder: (_, _) => const SystemTenantListScreen()),
       GoRoute(
         path: AppRoutes.consent,
         builder: (_, _) => const TermsConsentScreen(),
@@ -681,6 +689,15 @@ Future<String?> _redirect(
   }
 
   final signedIn = authController.authState == AuthState.authorized;
+  final atSystem =
+      state.matchedLocation == AppRoutes.system || state.matchedLocation.startsWith('${AppRoutes.system}/');
+  if (signedIn && authController.realm == AuthRealm.system) {
+    // A system session has no tenant, terms or subscription: it stays inside
+    // /system, whatever deep link or stale route it came from.
+    return atSystem ? null : AppRoutes.system;
+  }
+  // …and a tenant session never sees the system realm's pages.
+  if (signedIn && atSystem) return AppRoutes.overview;
   if (!signedIn) {
     if (atLogin) return null;
     final intended = state.uri.toString();

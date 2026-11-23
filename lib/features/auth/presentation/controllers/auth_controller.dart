@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:carservice_business/core/domain/system_session.dart';
 import 'package:carservice_business/core/network/api_client.dart';
 import 'package:carservice_business/core/services/auth_storage.dart';
 import 'package:carservice_business/core/services/branch_service.dart';
@@ -9,6 +10,7 @@ import 'package:carservice_business/core/services/network_status.dart';
 import 'package:carservice_business/core/services/pending_logout_store.dart';
 import 'package:carservice_business/core/services/saved_login_store.dart';
 import 'package:carservice_business/core/services/subscription_service.dart';
+import 'package:carservice_business/core/services/system_session_store.dart';
 import 'package:carservice_business/core/domain/user.dart';
 import 'package:carservice_business/core/widgets/dialogs/message.dart';
 import 'package:carservice_business/features/orders/data/order_settings_service.dart';
@@ -17,10 +19,17 @@ import 'package:flutter/material.dart';
 
 enum AuthState { firstInstall, policyNotAgreed, noLogged, authorized, finding }
 
+/// Who is signed in: a workshop's staff ([tenant], `/api/v1/*`) or the
+/// platform's admin / «System ажилтан» ([system], `/api/v1/system/*`). One
+/// login card serves both; the realms never share a token.
+enum AuthRealm { tenant, system }
+
 /// Login card steps. `identifier` asks for email **or** phone; the server's
 /// `check-email` decides between [password], [activate] and [notRegistered].
 /// [resetPassword] is the self-service "forgot password" flow.
-enum LoginStep { identifier, password, activate, notRegistered, resetPassword }
+/// [systemPassword] is the system-realm sign-in, offered to an email the
+/// tenant API does not know ([AuthController.startSystemLogin]).
+enum LoginStep { identifier, password, activate, notRegistered, resetPassword, systemPassword }
 
 /// One pre-login API reply. Every HTTP status comes back as a value — no
 /// exception, no global toast, and never through the token interceptor's
@@ -115,6 +124,12 @@ class AuthController extends ChangeNotifier {
 
   bool loading = false;
   AuthState authState = AuthState.finding;
+
+  /// Which realm the current (or last) session belongs to.
+  AuthRealm realm = AuthRealm.tenant;
+
+  /// The signed-in system session, null in the tenant realm or signed out.
+  SystemSession? get systemSession => realm == AuthRealm.system ? SystemSessionStore.session : null;
   LoginStep step = LoginStep.identifier;
 
   final identifierCtrl = TextEditingController();
@@ -246,13 +261,21 @@ class AuthController extends ChangeNotifier {
   Future<void> loadUser() async {
     Authenticator.onUnauthorized = logout;
     Authenticator.onAccountClosed = handleRemoteAccountClosed;
+    SystemSessionStore.onUnauthorized = _onSystemUnauthorized;
     // Sign-outs made offline last time reach the server now, or once online.
     unawaited(syncPendingLogouts());
     final user = Authenticator.user;
     if (user != null) {
+      realm = AuthRealm.tenant;
       setAuthState(AuthState.authorized);
       return;
     }
+    if (SystemSessionStore.session != null) {
+      realm = AuthRealm.system;
+      setAuthState(AuthState.authorized);
+      return;
+    }
+    realm = AuthRealm.tenant;
     await _prefillIdentifier();
     setAuthState(AuthState.noLogged);
   }
@@ -261,6 +284,7 @@ class AuthController extends ChangeNotifier {
   /// has already revoked the tokens and dropped the devices, so those calls
   /// would only 401, trigger a nested forced logout and toast an error.
   Future<void> logout({bool serverCleanup = true}) async {
+    if (realm == AuthRealm.system) return _logoutSystem(serverCleanup: serverCleanup);
     // Best-effort server cleanup before clearing local state — a failure here
     // must never block local sign-out. After a forced 401 logout the session
     // is already gone, so there is nothing to send.
@@ -458,6 +482,106 @@ class AuthController extends ChangeNotifier {
     notifyListeners();
   }
 
+  // ─── System realm: платформын админ / System ажилтан ──────────────────────
+
+  /// From the "not registered" card: the same email may be a system admin's.
+  /// Email only (system admins have no phone login), and it does not say
+  /// whether such an admin exists — the password decides.
+  void startSystemLogin() {
+    if (isPhoneIdentifier) return;
+    step = LoginStep.systemPassword;
+    _clearSecrets();
+    errorText = null;
+    lockedOut = false;
+    notifyListeners();
+  }
+
+  Future<void> loginSystem() async {
+    if (passwordCtrl.text.isEmpty) {
+      errorText = 'Нууц үгээ оруулна уу.';
+      return notifyListeners();
+    }
+    final res = await _call('system/auth/login', {'email': _canonical, 'password': passwordCtrl.text});
+    if (res == null || errorText != null) return notifyListeners();
+    if (res.ok) {
+      final session = SystemSession.fromAuthReply(res.data);
+      if (session != null) return _handleSystemLogin(session);
+      errorText = 'Серверийн хариу буруу байна. Дахин оролдоно уу.';
+      return notifyListeners();
+    }
+    passwordCtrl.clear();
+    // 401 wrong credentials, 403 deactivated, 429 locked / throttled — the
+    // server's own text, never more specific than it is.
+    errorText = res.error ?? 'Имэйл эсвэл нууц үг буруу байна.';
+    notifyListeners();
+  }
+
+  void _handleSystemLogin(SystemSession session) {
+    SystemSessionStore.session = session;
+    final login = SavedLogin(
+      identifier: identifierForDisplay,
+      email: session.admin.email,
+      firstName: session.admin.firstName,
+      lastName: session.admin.lastName,
+      lastLoginAt: DateTime.now(),
+    );
+    savedLogin = login;
+    unawaited(_savedLogins.write(login));
+    realm = AuthRealm.system;
+    _clearSecrets();
+    _stopCooldown();
+    lockedOut = false;
+    errorText = null;
+    authState = AuthState.authorized;
+    notifyListeners();
+  }
+
+  /// Newer permissions / name from `GET system/me`: keeps the stored session
+  /// (and so the menus) in step with what the server will enforce.
+  void updateSystemAdmin(SystemAdmin admin) {
+    final session = SystemSessionStore.session;
+    if (realm != AuthRealm.system || session == null) return;
+    SystemSessionStore.session = SystemSession(
+      accessToken: session.accessToken,
+      refreshToken: session.refreshToken,
+      admin: admin,
+    );
+    notifyListeners();
+  }
+
+  /// The system interceptor's refresh was rejected: the session is already
+  /// cleared server- and store-side, only the screen state is left.
+  void _onSystemUnauthorized() {
+    if (realm != AuthRealm.system) return;
+    unawaited(_logoutSystem(serverCleanup: false));
+  }
+
+  /// Best-effort `system/auth/logout` (revokes this device's refresh token),
+  /// then local sign-out. A failed call never blocks signing out; unlike the
+  /// tenant sign-out it is not queued offline — an unrevoked token only
+  /// expires on its own (90 days) and is rotated away on next use.
+  Future<void> _logoutSystem({bool serverCleanup = true}) async {
+    final refreshToken = SystemSessionStore.session?.refreshToken;
+    if (serverCleanup && refreshToken != null && refreshToken.isNotEmpty) {
+      try {
+        await _post('system/auth/logout', {'refreshToken': refreshToken}).timeout(logoutTimeout);
+      } catch (_) {
+        // offline / slow: sign out locally regardless
+      }
+    }
+    await SystemSessionStore.clear();
+    realm = AuthRealm.tenant;
+    step = LoginStep.identifier;
+    _clearSecrets();
+    _identifier = null;
+    maskedPhone = null;
+    lockedOut = false;
+    errorText = null;
+    _stopCooldown();
+    await _prefillIdentifier();
+    setAuthState(AuthState.noLogged);
+  }
+
   // ─── Step 2b: анхны нэвтрэлт (OTP + шинэ нууц үг) ──────────────────────
 
   Future<void> activate() async {
@@ -648,6 +772,7 @@ class AuthController extends ChangeNotifier {
     _stopCooldown();
     lockedOut = false;
     errorText = null;
+    realm = AuthRealm.tenant;
     authState = AuthState.authorized;
     notifyListeners();
     // A self-deactivated account (Task 8) reactivates the moment it logs
