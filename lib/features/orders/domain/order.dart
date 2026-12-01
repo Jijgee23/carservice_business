@@ -87,6 +87,10 @@ enum OrderStatus {
   static OrderStatus fromString(String s) =>
       tryParse(s) ?? (throw OrderParseException('status утга буруу байна.'));
 
+  /// Mongolian label for a raw server value (history rows keep statuses as
+  /// strings); an unknown value is shown as-is rather than failing.
+  static String labelOf(String raw) => tryParse(raw)?.label ?? raw;
+
   String get label {
     switch (this) {
       case SCHEDULED:
@@ -132,6 +136,9 @@ enum PaymentStatus {
   static PaymentStatus fromString(String s) =>
       tryParse(s) ??
       (throw OrderParseException('paymentStatus утга буруу байна.'));
+
+  /// Mongolian label for a raw server value; an unknown value is shown as-is.
+  static String labelOf(String raw) => tryParse(raw)?.label ?? raw;
 
   String get label {
     switch (this) {

@@ -70,8 +70,9 @@ class VehiclePickerField extends StatefulWidget {
   final PlateRegister? register;
 
   /// Full vehicle form for what the plate row can't do (no plate, transit
-  /// plates, VIN only…). Null hides the sheet's footer link.
-  final VoidCallback? onRegisterManually;
+  /// plates, VIN only…), given what was typed in the search so the form can
+  /// start from it. Null hides the sheet's footer link.
+  final ValueChanged<String>? onRegisterManually;
 
   @override
   State<VehiclePickerField> createState() => _VehiclePickerFieldState();
@@ -126,8 +127,8 @@ class _VehiclePickerFieldState extends State<VehiclePickerField> {
         _change(vehicle);
       case _Create(:final plate):
         await _registerPlate(plate);
-      case _Manual():
-        widget.onRegisterManually?.call();
+      case _Manual(:final query):
+        widget.onRegisterManually?.call(query);
     }
   }
 
@@ -384,7 +385,10 @@ final class _Create extends _SheetOutcome {
 }
 
 final class _Manual extends _SheetOutcome {
-  const _Manual();
+  const _Manual(this.query);
+
+  /// The search text at the time, for the form to prefill.
+  final String query;
 }
 
 class _VehiclePickerSheet extends StatefulWidget {
@@ -404,7 +408,7 @@ class _VehiclePickerSheet extends StatefulWidget {
   final List<VehicleSummary> registered;
   final bool canRegister;
   final VehicleSearch search;
-  final VoidCallback? onRegisterManually;
+  final ValueChanged<String>? onRegisterManually;
 
   @override
   State<_VehiclePickerSheet> createState() => _VehiclePickerSheetState();
@@ -622,7 +626,7 @@ class _VehiclePickerSheetState extends State<_VehiclePickerSheet> {
                 top: false,
                 child: TextButton.icon(
                   key: const ValueKey('vehicle_picker_manual'),
-                  onPressed: () => Navigator.of(context).pop(const _Manual()),
+                  onPressed: () => Navigator.of(context).pop(_Manual(_query)),
                   style: TextButton.styleFrom(
                     foregroundColor: t.mutedText,
                     minimumSize: const Size.fromHeight(48),

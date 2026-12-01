@@ -12,6 +12,8 @@ import 'package:carservice_business/features/orders/presentation/controllers/ord
 import 'package:carservice_business/features/orders/presentation/screens/order_filter_sheet.dart';
 import 'package:carservice_business/features/orders/presentation/widgets/list/order_list_widgets.dart';
 import 'package:carservice_business/core/navigation/app_nav.dart';
+import 'package:carservice_business/core/widgets/common/common_widgets.dart';
+import 'package:carservice_business/app/router.dart';
 
 /// Active-work board. The status predicate is sent to the API; cancelled
 /// orders therefore cannot leak into this view from another loaded page.
@@ -87,9 +89,13 @@ class _InProgressScreenState extends State<InProgressScreen> {
       ),
       body: switch (controller.listState) {
         AsyncLoading() => const Center(child: CircularProgressIndicator()),
-        AsyncError(:final error) => Center(child: Text(error.display)),
-        AsyncData(:final value) when value.isEmpty => const Center(
-          child: Text('Идэвхтэй ажил алга'),
+        AsyncError(:final error) => ErrorStateView(
+          message: error.display,
+          onRetry: controller.refresh,
+        ),
+        AsyncData(:final value) when value.isEmpty => const EmptyState(
+          message: 'Идэвхтэй ажил алга',
+          icon: Icons.build_circle_outlined,
         ),
         AsyncData(:final value) => _ProgressList(
           controller: controller,
@@ -146,6 +152,13 @@ class _ProgressList extends StatelessWidget {
         final order = orders[index];
         return Card(
           child: ListTile(
+            onTap: () async {
+              await AppNav.toNamed<void>(
+                AppPages.orderDetail,
+                arguments: order.id,
+              );
+              await controller.refresh();
+            },
             leading: const Icon(Icons.build_circle_outlined),
             title: Text(
               '#${order.number} · ${plateLabel(order.vehicle.plate, order.vehicle.vin)}',

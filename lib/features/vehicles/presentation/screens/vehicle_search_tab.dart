@@ -29,7 +29,15 @@ import 'package:carservice_business/core/navigation/app_nav.dart';
 /// private legacy-summary adapter this tab used to carry for that call site
 /// is gone along with the legacy screen it fed.
 class VehicleSearchTab extends StatefulWidget {
-  const VehicleSearchTab({super.key, this.controller, this.user});
+  const VehicleSearchTab({
+    super.key,
+    this.controller,
+    this.user,
+    this.autofocus = false,
+  });
+
+  /// Focus the search box on open.
+  final bool autofocus;
 
   /// Injectable for tests; defaults to a fresh [VehicleListController]
   /// (real repository) in production.
@@ -74,6 +82,7 @@ class _VehicleSearchTabState extends State<VehicleSearchTab> {
     }
     return VehicleListView(
       controller: _controller,
+      autofocus: widget.autofocus,
       onTap: (vehicle) => AppNav.to(VehicleDetailScreen(vehicleId: vehicle.id)),
     );
   }

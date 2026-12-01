@@ -1,4 +1,6 @@
 import 'package:carservice_business/core/utils/vehicle_plate.dart';
+import 'package:carservice_business/core/utils/validators.dart' show normalizePlate;
+import 'package:carservice_business/features/shell/presentation/controllers/working_branch_controller.dart';
 import 'package:carservice_business/app/shell/shell_chrome.dart';
 
 import 'dart:async';
@@ -9,6 +11,7 @@ import 'package:intl/intl.dart';
 import 'package:carservice_business/core/services/auth_storage.dart';
 import 'package:carservice_business/app/theme/app_theme.dart';
 import 'package:carservice_business/core/domain/diagnostic.dart';
+import 'package:carservice_business/core/widgets/unsaved_changes_guard.dart';
 import 'package:carservice_business/core/widgets/org_badge.dart';
 import 'package:carservice_business/core/utils/money_format.dart';
 import 'package:carservice_business/features/orders/domain/order.dart';
@@ -41,9 +44,18 @@ class CreateOrderScreen extends StatefulWidget {
     this.appointmentId,
     this.initialVehicle,
     this.initialCustomer,
+    this.initialBranchId,
+    this.initialNotes,
     this.vehicleSearch,
     this.vehicleRegister,
   });
+
+  /// The branch to start on (e.g. the appointment's), ahead of the shell's
+  /// working branch and the user's home branch.
+  final String? initialBranchId;
+
+  /// Starting text of «Тэмдэглэл» (e.g. the appointment's note).
+  final String? initialNotes;
 
   final OrdersRepository repository;
 
@@ -131,7 +143,11 @@ class _CreateOrderScreenState extends State<CreateOrderScreen> {
     _paymentMode = OrderPaymentMode.forVehicle(_vehicle?.isPostpaid ?? false);
     if (_vehicle != null) _customerVehicles = [_vehicle!];
     if (_customer != null) _loadCustomerVehicles(_customer!.id);
+    // The shell's working branch, read once: the server rejects a branch that
+    // conflicts with the `X-Working-Branch` header (403/422).
+    _workingBranchId = workingBranchIdOf(context);
     _loadBranches();
+    _notesCtrl.text = widget.initialNotes?.trim() ?? '';
     _notesCtrl.addListener(() => setState(() {}));
     _intake = OrderIntakeController(widget.repository)
       ..applySettings(_settings)
@@ -171,10 +187,20 @@ class _CreateOrderScreenState extends State<CreateOrderScreen> {
     super.dispose();
   }
 
+  /// The branch picked in the shell (Меню → Салбар), null for "all branches"
+  /// or outside the shell.
+  String? _workingBranchId;
+
   Future<void> _loadBranches() async {
     final branches = await DiagnosticService.getBranches();
     if (!mounted) return;
-    final branchId = Authenticator.user?.branchId;
+    // The caller's branch, then the working branch, then the user's home
+    // branch, then the first one.
+    final preferred = [widget.initialBranchId, _workingBranchId].firstWhere(
+      (id) => id != null && branches.any((b) => b.id == id),
+      orElse: () => null,
+    );
+    final branchId = preferred ?? Authenticator.user?.branchId;
     final before = _branch;
     setState(() {
       _branches = branches;
@@ -427,13 +453,24 @@ class _CreateOrderScreenState extends State<CreateOrderScreen> {
   }
 
   Future<void> _openNewCustomer() async {
-    final result = await showNewCustomerSheet(context);
+    // What was typed in the customer search becomes the new name or phone.
+    final result = await showNewCustomerSheet(
+      context,
+      initialQuery: _customerCtrl.text,
+    );
     if (result != null && mounted) _selectCustomer(result);
   }
 
-  Future<void> _openNewVehicle() async {
+  /// A (partial) plate typed in the vehicle search — `1234`, `1234 УБА`.
+  static final _plateLike = RegExp(r'^\d{1,4}[\s\-]*[A-Za-zА-Яа-яЁёӨөҮү]{0,3}$');
+
+  Future<void> _openNewVehicle([String query = '']) async {
+    final typed = query.trim();
     final result = await AppNav.to<NewVehicleResult>(
-      VehicleCreateScreen(initialCustomer: _customer),
+      VehicleCreateScreen(
+        initialCustomer: _customer,
+        initialPlate: _plateLike.hasMatch(typed) ? normalizePlate(typed) : null,
+      ),
     );
     if (result == null || !mounted) return;
     final owner = result.customer ?? result.vehicle.customer;
@@ -565,8 +602,32 @@ class _CreateOrderScreenState extends State<CreateOrderScreen> {
       _requirementHint == null &&
       _intake.blockReason == null;
 
+  /// Anything typed or picked beyond what the form was opened with — back
+  /// then asks before throwing it away (photos and the signature included).
+  bool get _hasUnsavedInput {
+    if (_submitting) return false;
+    final initialCustomer =
+        widget.initialCustomer ?? widget.initialVehicle?.customer;
+    return (_vehicle != null && _vehicle!.id != widget.initialVehicle?.id) ||
+        (_customer != null && _customer!.id != initialCustomer?.id) ||
+        _items.isNotEmpty ||
+        _notesCtrl.text.trim() != (widget.initialNotes?.trim() ?? '') ||
+        _scheduledAt != null ||
+        _intake.mileageCtrl.text.trim().isNotEmpty ||
+        _intake.photos.isNotEmpty ||
+        _intake.signatureBytes != null ||
+        _intake.signatureDirty;
+  }
+
   @override
   Widget build(BuildContext context) {
+    return UnsavedChangesGuard(
+      hasChanges: _hasUnsavedInput,
+      child: _buildPage(context),
+    );
+  }
+
+  Widget _buildPage(BuildContext context) {
     // Sections after the branch (3) are numbered by which ones are shown.
     var step = 3;
     return Scaffold(
@@ -1386,7 +1447,7 @@ class _DraftItemRow extends StatelessWidget {
                   ),
                   Text(
                     '${item.quantity.raw} × ${formatMoney(item.unitPrice.raw)}'
-                    ' · ${item.fromCatalog ? 'Сангаас' : 'Гараар'}',
+                    ' · ${item.catalogItemId != null ? 'Нэгдсэн сан' : item.fromCatalog ? 'Сангаас' : 'Гараар'}',
                     style: context.textStyles.caption,
                   ),
                 ],

@@ -21,6 +21,7 @@ import 'package:carservice_business/features/vehicles/domain/vehicle.dart';
 import 'package:carservice_business/features/vehicles/domain/vehicle_lookup.dart';
 import 'package:carservice_business/features/vehicles/domain/vehicles_repository.dart';
 import 'package:flutter/material.dart';
+import 'package:carservice_business/core/widgets/unsaved_changes_guard.dart';
 import 'package:carservice_business/core/widgets/plate/plate_field.dart';
 import 'package:flutter/services.dart';
 
@@ -126,7 +127,27 @@ class _VehicleCreateScreenState extends State<VehicleCreateScreen> {
       });
     }
     _customer = widget.initialCustomer;
+    // Typing in any field arms the leave guard (the prefilled plate doesn't).
+    for (final c in [
+      _plateCtrl,
+      _makeCtrl,
+      _modelCtrl,
+      _yearCtrl,
+      _vinCtrl,
+      _mileCtrl,
+    ]) {
+      c.addListener(_markDirty);
+    }
   }
+
+  bool _dirty = false;
+
+  void _markDirty() {
+    if (!_dirty && mounted) setState(() => _dirty = true);
+  }
+
+  bool get _hasUnsavedInput =>
+      !_saving && (_dirty || _customer?.id != widget.initialCustomer?.id);
 
   @override
   void dispose() {
@@ -412,7 +433,10 @@ class _VehicleCreateScreenState extends State<VehicleCreateScreen> {
   });
 
   Future<void> _openNewCustomer() async {
-    final result = await showNewCustomerSheet(context);
+    final result = await showNewCustomerSheet(
+      context,
+      initialQuery: _custCtrl.text,
+    );
     if (result != null && mounted) _selectCustomer(result);
   }
 
@@ -674,7 +698,12 @@ class _VehicleCreateScreenState extends State<VehicleCreateScreen> {
       (v) => (v == null || v.trim().isEmpty) ? '$label оруулна уу' : null;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => UnsavedChangesGuard(
+    hasChanges: _hasUnsavedInput,
+    child: _page(context),
+  );
+
+  Widget _page(BuildContext context) {
     final lookup = _lookup;
     return Scaffold(
       backgroundColor: context.opsBackground,

@@ -148,9 +148,9 @@ class AppShell extends StatelessWidget {
           final user = Authenticator.user;
           final destinations = [
             _destinations[0],
-            _destinations[1].copyWith(enabled: canSeeView(user, 'orders')),
-            // Always tappable: without the permission the tab explains
-            // itself (AppointmentScreen's no-permission view).
+            // Always tappable, like Цаг: without the permission each tab
+            // explains itself (NoPermissionView) instead of greying out.
+            _destinations[1],
             _destinations[2],
             _destinations[3],
           ];
@@ -205,17 +205,6 @@ class AppShell extends StatelessWidget {
       if (context.mounted) context.read<NotificationController>().load();
     });
   }
-}
-
-extension on AdaptiveNavigationDestination {
-  AdaptiveNavigationDestination copyWith({bool? enabled}) =>
-      AdaptiveNavigationDestination(
-        label: label,
-        icon: icon,
-        selectedIcon: selectedIcon,
-        enabled: enabled ?? this.enabled,
-        tooltip: tooltip,
-      );
 }
 
 /// Shell header text: today's date and a time-of-day greeting, after the

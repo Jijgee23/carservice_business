@@ -13,6 +13,8 @@ import 'package:provider/provider.dart';
 import 'package:intl/intl.dart';
 
 import 'package:carservice_business/app/router.dart';
+import 'package:carservice_business/core/widgets/dialogs/confirm_sheet.dart';
+import 'package:carservice_business/core/widgets/common/common_widgets.dart';
 import 'package:carservice_business/app/theme/app_theme.dart';
 import 'package:carservice_business/core/domain/user.dart';
 import 'package:carservice_business/core/services/auth_storage.dart';
@@ -71,8 +73,11 @@ class _OrderListScreenState extends State<OrderListScreen> {
     if (!_didLoad) {
       _didLoad = true;
       final controller = context.read<OrderController>();
+      // No list request for a role that can't see orders — the tab shows
+      // the no-permission explanation instead.
+      final canView = _canView(widget.user ?? Authenticator.user);
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) controller.loadOrders();
+        if (mounted && canView) controller.loadOrders();
       });
       _scrollController.addListener(() {
         if (_scrollController.position.extentAfter < 500 && mounted) {
@@ -138,6 +143,25 @@ class _OrderListScreenState extends State<OrderListScreen> {
       final decision = await promptOrderStatusChange(context, status);
       if (!mounted || decision == null) return;
       durationMinutes = decision.durationMinutes;
+    } else if (status == OrderStatus.COMPLETED ||
+        status == OrderStatus.CANCELLED) {
+      // Finishing or cancelling many orders at once can't be undone from
+      // here — confirm with the count, like the single-order actions do.
+      final count = controller.selectedCount;
+      final cancel = status == OrderStatus.CANCELLED;
+      final ok = await ConfirmSheet.show(
+        context,
+        title: cancel
+            ? '$count засварын хуудсыг цуцлах уу?'
+            : '$count засварын хуудсыг дуусгах уу?',
+        message: cancel
+            ? 'Цуцалсан засварын хуудсыг буцааж нээх боломжгүй.'
+            : 'Сонгосон бүх засварын хуудас «Дууссан» төлөвт шилжинэ.',
+        confirmLabel: cancel ? 'Цуцлах' : 'Дуусгах',
+        icon: cancel ? Icons.cancel_outlined : Icons.task_alt_rounded,
+        isDangerous: cancel,
+      );
+      if (!mounted || !ok) return;
     }
     await controller.bulkChangeStatus(status, durationMinutes: durationMinutes);
   }
@@ -182,12 +206,9 @@ class _OrderListScreenState extends State<OrderListScreen> {
       CreateOrderScreen(repository: context.read<OrdersRepository>()),
     );
     if (created == null || !mounted) return;
-    unawaited(controller.refresh());
-    // Land on the new order with Today underneath, so back from the detail
-    // returns to Today rather than this list.
-    AppNav.go('/overview');
-    await WidgetsBinding.instance.endOfFrame;
-    unawaited(AppNav.push('/orders/${Uri.encodeComponent(created.id)}'));
+    // Open the new order over this list: back returns here, where the user
+    // started, instead of switching them to the Today tab.
+    await _openOrder(controller, created);
   }
 
   /// The persistent panel has no open step to fetch the roster on, and a
@@ -219,7 +240,11 @@ class _OrderListScreenState extends State<OrderListScreen> {
     if (!_canView(user)) {
       return Material(
         color: context.opsBackground,
-        child: const Center(child: Text('Засварын хуудас харах эрхгүй')),
+        child: const NoPermissionView(
+          message:
+              'Танд засварын хуудас харах эрх олгогдоогүй байна. '
+              'Эрх авахын тулд байгууллагын админд хандана уу.',
+        ),
       );
     }
 
@@ -419,13 +444,33 @@ class _OrderListScreenState extends State<OrderListScreen> {
         message: error.display,
         retry: controller.refresh,
       ),
-      AsyncData(:final value) when value.isEmpty => Center(
-        child: Text(
-          controller.query.isNotEmpty || controller.filter.activeCount > 0
-              ? 'Шүүлтэд тохирох засварын хуудас байхгүй'
-              : 'Засварын хуудас байхгүй байна',
-        ),
-      ),
+      AsyncData(:final value) when value.isEmpty =>
+        controller.query.isNotEmpty || controller.filter.activeCount > 0
+            // Filtered to nothing: offer the way back to the full list.
+            ? EmptyState(
+                message: 'Шүүлтэд тохирох засварын хуудас байхгүй',
+                icon: Icons.search_off_rounded,
+                actionLabel: 'Шүүлтүүр арилгах',
+                actionIcon: Icons.filter_alt_off_outlined,
+                actionKey: const ValueKey('orders_empty_clear_filters'),
+                onAction: () {
+                  _searchController.clear();
+                  controller.setQuery('');
+                  if (controller.filter.activeCount > 0) {
+                    _clearFilters(controller);
+                  }
+                },
+              )
+            : EmptyState(
+                message: 'Засварын хуудас байхгүй байна',
+                icon: Icons.receipt_long_outlined,
+                actionLabel:
+                    _canCreate(user) ? 'Шинэ засварын хуудас' : null,
+                actionKey: const ValueKey('orders_empty_create'),
+                onAction: _canCreate(user)
+                    ? () => _createOrder(controller)
+                    : null,
+              ),
       AsyncData(:final value) => LayoutBuilder(
         builder: (context, constraints) {
           final wide = constraints.maxWidth >= AdaptiveBreakpoints.expanded;

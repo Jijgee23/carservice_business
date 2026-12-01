@@ -2,6 +2,7 @@ import 'package:carservice_business/core/utils/vehicle_plate.dart';
 import 'package:carservice_business/features/shell/presentation/controllers/working_branch_controller.dart';
 import 'package:carservice_business/app/shell/shell_chrome.dart';
 import 'package:flutter/material.dart';
+import 'package:carservice_business/core/widgets/unsaved_changes_guard.dart';
 import 'package:carservice_business/features/orders/presentation/feature_theme.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
@@ -42,6 +43,13 @@ class _Body extends StatelessWidget {
   Widget build(BuildContext context) {
     final ctrl = context.watch<CreateAppointmentController>();
 
+    return UnsavedChangesGuard(
+      hasChanges: ctrl.hasUserInput,
+      child: _page(context, ctrl),
+    );
+  }
+
+  Widget _page(BuildContext context, CreateAppointmentController ctrl) {
     return Scaffold(
       backgroundColor: context.opsBackground,
       appBar: AppBar(
@@ -649,7 +657,10 @@ class _CustomerSection extends StatelessWidget {
     BuildContext context,
     CreateAppointmentController ctrl,
   ) async {
-    final result = await showNewCustomerSheet(context);
+    final result = await showNewCustomerSheet(
+      context,
+      initialQuery: ctrl.customerSearchCtrl.text,
+    );
     if (result != null && context.mounted) ctrl.selectCustomer(result);
   }
 }

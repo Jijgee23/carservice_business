@@ -18,6 +18,7 @@ import 'package:carservice_business/features/customers/presentation/screens/cust
 import 'package:carservice_business/features/customers/presentation/screens/customer_detail_screen.dart';
 import 'package:carservice_business/features/customers/presentation/widgets/customer_list_widgets.dart';
 import 'package:carservice_business/core/navigation/app_nav.dart';
+import 'package:carservice_business/features/orders/presentation/screens/new_customer_sheet.dart';
 
 /// The customer tab of `search_screen.dart`'s `SearchScreen`, split into its
 /// own file — P3-F2 — so it can take an injectable [controller] for tests.
@@ -38,7 +39,15 @@ import 'package:carservice_business/core/navigation/app_nav.dart';
 /// `CustomerSummary` shape for that screen has been removed; the screen now
 /// fetches its own data by id.
 class CustomerSearchTab extends StatefulWidget {
-  const CustomerSearchTab({super.key, this.controller, this.user});
+  const CustomerSearchTab({
+    super.key,
+    this.controller,
+    this.user,
+    this.autofocus = false,
+  });
+
+  /// Focus the search box on open.
+  final bool autofocus;
 
   /// Injectable for tests; defaults to a fresh
   /// `CustomerListController()` (real repository) in production, matching
@@ -75,6 +84,18 @@ class _CustomerSearchTabState extends State<CustomerSearchTab> {
     super.dispose();
   }
 
+  /// The search text prefills the new customer's name or phone; the new
+  /// customer's page opens once saved.
+  Future<void> _createCustomer() async {
+    final created = await showNewCustomerSheet(
+      context,
+      initialQuery: _ctrl.text,
+    );
+    if (created == null || !mounted) return;
+    unawaited(_controller.refresh());
+    await AppNav.to(CustomerDetailScreen(customerId: created.id));
+  }
+
   @override
   Widget build(BuildContext context) {
     // P3-X1: the surface itself is gated, not just its actions. The server
@@ -106,6 +127,7 @@ class _CustomerSearchTabState extends State<CustomerSearchTab> {
                       child: ListSearchBar(
                         controller: _ctrl,
                         hintText: 'Нэр, утас, регистрээр хайх',
+                        autofocus: widget.autofocus,
                         onChanged: ctrl.setQuery,
                         onClear: () {
                           _ctrl.clear();
@@ -142,6 +164,24 @@ class _CustomerSearchTabState extends State<CustomerSearchTab> {
                           ),
                           onPressed: () =>
                               AppNav.to(const CustomerBroadcastScreen()),
+                        ),
+                      ),
+                    ),
+                    // Register a customer straight from the list (before, only
+                    // inside the order / appointment / vehicle forms).
+                    PermissionGate(
+                      permission: 'customers.create',
+                      user: _user,
+                      child: Padding(
+                        padding: const EdgeInsets.only(left: 8),
+                        child: IconButton.filled(
+                          key: const ValueKey('customer_list_create'),
+                          icon: const Icon(Icons.person_add_alt_1_outlined),
+                          tooltip: 'Шинэ үйлчлүүлэгч',
+                          style: IconButton.styleFrom(
+                            minimumSize: const Size(48, 48),
+                          ),
+                          onPressed: _createCustomer,
                         ),
                       ),
                     ),

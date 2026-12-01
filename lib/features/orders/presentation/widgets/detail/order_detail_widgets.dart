@@ -7,6 +7,7 @@ import 'package:carservice_business/core/domain/user.dart';
 import 'package:carservice_business/core/utils/async_value.dart';
 import 'package:carservice_business/core/widgets/app_dropdown.dart';
 import 'package:carservice_business/core/widgets/common/ops_kit.dart';
+import 'package:carservice_business/core/widgets/phone_link.dart';
 import 'package:carservice_business/features/orders/domain/order.dart';
 import 'package:carservice_business/features/orders/presentation/feature_theme.dart';
 import 'package:carservice_business/features/orders/presentation/widgets/assignee_avatar.dart';
@@ -125,12 +126,17 @@ class OrderDetailSummaryCard extends StatelessWidget {
                         fontWeight: FontWeight.w500,
                       ),
                     ),
-                    if (phone.isNotEmpty && phone != customer.displayName)
-                      TextSpan(text: ' · $phone'),
                   ],
                 ),
                 style: muted,
               ),
+              if (phone.isNotEmpty && phone != customer.displayName)
+                PhoneLink(
+                  phone,
+                  key: const ValueKey('order_detail_phone'),
+                  style: muted,
+                  color: OpsDark.ink,
+                ),
               Text(order.branch.name, style: muted),
               if (arrived != null)
                 Text(

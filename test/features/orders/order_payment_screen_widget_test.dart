@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:get/get.dart' hide Response;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
@@ -179,19 +180,22 @@ Future<void> _pumpPayment(
   double width = 375,
   double height = 800,
   _WidgetPaymentRepository? repository,
+  bool getx = false,
 }) async {
   tester.binding.window.physicalSizeTestValue = Size(width, height);
   tester.binding.window.devicePixelRatioTestValue = 1;
   final repo = repository ?? _WidgetPaymentRepository();
+  final home = ChangeNotifierProvider(
+    create: (_) =>
+        OrderPaymentController(repo: repo, orderId: 'order-1', user: user),
+    child: const OrderPaymentScreen(orderId: 'order-1'),
+  );
   await tester.pumpWidget(
-    MaterialApp(
-      theme: theme,
-      home: ChangeNotifierProvider(
-        create: (_) =>
-            OrderPaymentController(repo: repo, orderId: 'order-1', user: user),
-        child: const OrderPaymentScreen(orderId: 'order-1'),
-      ),
-    ),
+    // [getx]: GetMaterialApp like the app, for flows that open a confirm
+    // sheet through AppNav (GetX).
+    getx
+        ? GetMaterialApp(theme: theme, home: home)
+        : MaterialApp(theme: theme, home: home),
   );
   await tester.pump();
   await tester.pump(const Duration(milliseconds: 20));
@@ -472,14 +476,18 @@ void main() {
       user: _user(const ['payments.view', 'payments.delete']),
       theme: AppTheme.light,
       repository: repo,
+      getx: true,
     );
     expect(
       find.byKey(const ValueKey('reverse_payment_payment-1')),
       findsOneWidget,
     );
     await tester.tap(find.byKey(const ValueKey('reverse_payment_payment-1')));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 20));
+    await tester.pumpAndSettle();
+    // A reversal asks first.
+    expect(repo.reversed, isFalse);
+    await tester.tap(find.text('Буцаах'));
+    await tester.pumpAndSettle();
     expect(repo.reversed, isTrue);
     expect(find.textContaining('Буцаасан'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());

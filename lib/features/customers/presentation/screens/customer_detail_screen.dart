@@ -24,6 +24,12 @@ import 'package:carservice_business/features/vehicles/presentation/screens/vehic
 import 'package:carservice_business/features/diagnostics/presentation/controllers/new_inspection_controller.dart';
 import 'package:carservice_business/features/diagnostics/presentation/screens/new_inspection_screen.dart';
 import 'package:carservice_business/core/navigation/app_nav.dart';
+import 'package:carservice_business/core/widgets/phone_link.dart';
+import 'package:carservice_business/app/router.dart';
+import 'package:carservice_business/features/orders/domain/order.dart';
+import 'package:carservice_business/features/orders/domain/orders_repository.dart';
+import 'package:carservice_business/features/orders/presentation/screens/create_order_screen.dart';
+import 'package:carservice_business/core/domain/diagnostic.dart' as core;
 
 /// Customer detail rebuild — P3-F4.
 ///
@@ -238,6 +244,15 @@ class _CustomerDetailBody extends StatelessWidget {
             padding: EdgeInsets.all(AppDimens.paddingMD),
             children: [
               _CustomerHeaderCard(customer: detail.customer),
+              if (canSeeView(user, 'orders.create')) ...[
+                const SizedBox(height: 12),
+                FilledButton.icon(
+                  key: const ValueKey('customer_detail_new_order'),
+                  onPressed: () => _newOrder(context, detail.customer),
+                  icon: const Icon(Icons.note_add_outlined),
+                  label: const Text('Шинэ засварын хуудас'),
+                ),
+              ],
               const SizedBox(height: 16),
               Row(
                 children: [
@@ -339,7 +354,10 @@ class _CustomerHeaderCard extends StatelessWidget {
                 ],
                 const SizedBox(height: 4),
                 if (customer.phone != null)
-                  _InfoRow(icon: Icons.phone_outlined, text: customer.phone!),
+                  Padding(
+                    padding: const EdgeInsets.only(top: 3),
+                    child: PhoneLink(customer.phone!, iconSize: 13),
+                  ),
                 if (customer.email != null)
                   _InfoRow(icon: Icons.email_outlined, text: customer.email!),
                 if (customer.note != null)
@@ -351,6 +369,27 @@ class _CustomerHeaderCard extends StatelessWidget {
       ),
     );
   }
+}
+
+/// «Шинэ засварын хуудас» for this customer: the form starts with them
+/// picked (a one-car customer's car too); the new order opens when saved.
+Future<void> _newOrder(BuildContext context, Customer customer) async {
+  final created = await AppNav.to<ServiceOrderSummary>(
+    CreateOrderScreen(
+      repository: context.read<OrdersRepository>(),
+      initialCustomer: core.CustomerSummary(
+        id: customer.id,
+        fullName: customer.fullName,
+        phone: customer.phone ?? '',
+        email: customer.email,
+        isOrganization: customer.isOrganization,
+        orgName: customer.orgName,
+        orgRegnum: customer.orgRegnum,
+      ),
+    ),
+  );
+  if (created == null) return;
+  await AppNav.toNamed<void>(AppPages.orderDetail, arguments: created.id);
 }
 
 class _InfoRow extends StatelessWidget {
@@ -522,6 +561,8 @@ class _HistoryOrderRow extends StatelessWidget {
     final date = order.completedAt ?? order.scheduledAt ?? order.createdAt;
     return AppCard(
       padding: const EdgeInsets.all(14),
+      onTap: () =>
+          AppNav.toNamed<void>(AppPages.orderDetail, arguments: order.id),
       child: Row(
         children: [
           Container(
@@ -555,7 +596,11 @@ class _HistoryOrderRow extends StatelessWidget {
                 ),
                 if (order.status != null)
                   Text(
-                    order.status!,
+                    [
+                      OrderStatus.labelOf(order.status!),
+                      if (order.paymentStatus != null)
+                        PaymentStatus.labelOf(order.paymentStatus!),
+                    ].join(' · '),
                     style: context.textStyles.caption.copyWith(
                       color: context.colors.accent,
                     ),
@@ -570,6 +615,7 @@ class _HistoryOrderRow extends StatelessWidget {
               formatMoney(order.totalAmount),
               style: context.textStyles.bodyMedium,
             ),
+          Icon(Icons.chevron_right_rounded, color: context.colors.textHint),
         ],
       ),
     );

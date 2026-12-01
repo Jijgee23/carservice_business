@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="ic_launcher_background">#FFFFFF</color>
-    <!-- carservice.mn --oc-carbon (light) -->
+    <!-- carservice.mn oc-carbon token (light) -->
     <color name="splash_bg">#ECF0F1</color>
 </resources>

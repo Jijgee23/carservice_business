@@ -1,7 +1,7 @@
 name: carservice_business
 description: "Carservice Business — авто засварын газрын ажилтны апп."
 
-version: 1.0.2+3
+version: 1.0.3+4
 
 environment:
   sdk: ^3.13.2

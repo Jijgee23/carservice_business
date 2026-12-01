@@ -24,18 +24,21 @@ class ServiceCatalogService {
   /// (`GET orders/catalog-items`), for the order line picker. An item's [id]
   /// is the shared `catalogItemId`, not a tenant service id. Errors throw
   /// silently ([apiOrThrow]): the list is extra, not worth a snackbar.
-  /// One [type] per call: the server sorts by type, so a mixed page of 100
-  /// would be all labor once the catalog holds that many.
+  /// One [type] per call: the server sorts by type, so a mixed page would be
+  /// all labor once the catalog holds that many. The picker asks only when
+  /// the tenant's own list has nothing, [pageSize] 20 like the web's
+  /// «Мэдээллийн сангаас хайх» panel.
   static Future<List<CatalogService>> getCatalogItems({
     required ServiceKind type,
     String? q,
+    int pageSize = 20,
   }) async {
     final query = q == null || q.isEmpty
         ? ''
         : '&q=${Uri.encodeQueryComponent(q)}';
     final res = await apiOrThrow(
       Api.get,
-      'orders/catalog-items?type=${type.name}&pageSize=100$query',
+      'orders/catalog-items?type=${type.name}&pageSize=$pageSize$query',
     );
     final list = res.data['items'] as List<dynamic>? ?? [];
     return list.map((e) {
@@ -49,6 +52,11 @@ class ServiceCatalogService {
         price: double.tryParse('${j['price']}') ?? 0,
         description: j['description'] as String?,
         isActive: true,
+        // Display only («код · нэгж»); the server picks the tenant unit on
+        // adopt.
+        unit: (j['unitName'] as String?)?.trim().isNotEmpty == true
+            ? ServiceUnit(id: '', name: (j['unitName'] as String).trim())
+            : null,
         laborCategory: category == null
             ? null
             : LaborCategory(

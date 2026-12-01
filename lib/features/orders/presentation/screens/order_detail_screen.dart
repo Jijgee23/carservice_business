@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:carservice_business/core/utils/price_input.dart';
@@ -28,6 +29,7 @@ import 'package:carservice_business/features/orders/presentation/widgets/list/or
 import 'package:carservice_business/features/orders/presentation/widgets/order_status_prompt.dart';
 import 'package:carservice_business/features/orders/presentation/widgets/intake/order_intake_view.dart';
 import 'package:carservice_business/features/orders/presentation/widgets/manual_item_sheet.dart';
+import 'package:carservice_business/features/orders/presentation/widgets/catalog_fallback_section.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 import 'package:carservice_business/core/utils/async_value.dart';
@@ -302,11 +304,14 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
     }
   }
 
-  Future<void> _openPayment() async {
+  /// [record]: «Төлбөр авах» opens the payment screen with the record sheet
+  /// already up, like Today's «Төлбөр»; the payment tile just shows it.
+  Future<void> _openPayment({bool record = false}) async {
     await OrderPaymentScreen.open(
       context,
       orderId: widget.orderId,
       user: widget.user,
+      openRecord: record,
     );
     if (mounted) await context.read<OrderDetailController>().refresh();
   }
@@ -580,7 +585,7 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
               key: const ValueKey('order_action_payment'),
               label: 'Төлбөр авах',
               icon: Icons.payments_outlined,
-              onPressed: _openPayment,
+              onPressed: () => _openPayment(record: true),
             ),
           ),
       ],
@@ -1420,11 +1425,32 @@ class _ItemFormScreenState extends State<ItemFormScreen> {
   // diagnosticTemplateId-аар илгээнэ (сервер DIAGNOSTIC service-ийг хүлээж авдаггүй).
   final Set<String> _templateIds = {};
   int _fetchSeq = 0;
+
+  /// Search waits for a pause in typing.
+  Timer? _searchDebounce;
+  String? _lastQuery;
   String? _selectedTemplateId;
-  // Нэгдсэн сангийн (тенант холбоогүй) мөр — catalogItemId-аар илгээхэд
-  // сервер тенантын ажил/сэлбэг болгон холбоно (вэбийн add-item-form-тэй ижил).
+
+  /// The tenant's own services from the last search, for the shared
+  /// catalog's dedupe.
+  List<CatalogService> _ownServices = const [];
+
+  // Мэдээллийн сан (нэгдсэн сан, тенант холбоогүй мөр) — вэбийн
+  // add-item-form-тэй ижил: зөвхөн өөрийн жагсаалтаас олдоогүй үед эсвэл
+  // хэрэглэгч хүссэн үед хайна. catalogItemId-аар илгээхэд сервер тенантын
+  // ажил/сэлбэг болгон холбоно (lib/services/catalog-adopt.ts).
   final Set<String> _sharedIds = {};
   String? _selectedCatalogItemId;
+  List<CatalogService> _catalogResults = const [];
+  bool _catalogOpen = false;
+  bool _catalogSearching = false;
+  String? _catalogError;
+  String _catalogQuery = '';
+  ServiceKind? _catalogKind;
+  int _catalogSeq = 0;
+
+  /// The shared item picked, with its catalog values («Сан: …»).
+  CatalogService? _pickedCatalog;
   bool _serviceSelected = false;
   String? _validationError;
 
@@ -1497,6 +1523,7 @@ class _ItemFormScreenState extends State<ItemFormScreen> {
   @override
   void dispose() {
     if (_showSearch) _searchCtrl.removeListener(_onSearch);
+    _searchDebounce?.cancel();
     _searchCtrl.dispose();
     _descCtrl.dispose();
     _qtyCtrl.dispose();
@@ -1506,10 +1533,29 @@ class _ItemFormScreenState extends State<ItemFormScreen> {
 
   Future<void> _loadAll() => _fetch('');
 
-  void _onSearch() => _fetch(_searchCtrl.text.trim());
+  void _onSearch() {
+    final q = _searchCtrl.text.trim();
+    _searchDebounce?.cancel();
+    // The listener also fires on cursor moves; only a new query searches.
+    if (q == _lastQuery) return;
+    // A new query starts from the user's own list again.
+    if (_catalogOpen) setState(_resetCatalog);
+    _searchDebounce = Timer(const Duration(milliseconds: 300), () {
+      if (mounted && q != _lastQuery) _fetch(q);
+    });
+  }
 
+  /// Own services and diagnostic templates only; the shared catalog follows
+  /// in [_syncCatalog] when they have nothing.
   Future<void> _fetch(String q) async {
-    setState(() => _searching = true);
+    // `_loadAll` right after `_searchCtrl.clear()` would otherwise fetch
+    // twice: the listener's timer is still pending.
+    _searchDebounce?.cancel();
+    _lastQuery = q;
+    setState(() {
+      _searching = true;
+      _resetCatalog();
+    });
     final seq = ++_fetchSeq;
     // Аль нэг нь алдаа шидвэл нөгөөг нь харуулж, spinner-ийг заавал зогсооно.
     final servicesF = ServiceCatalogService.getServices(q: q)
@@ -1522,51 +1568,16 @@ class _ItemFormScreenState extends State<ItemFormScreen> {
           if (kDebugMode) debugPrint('ItemForm templates load failed: $e\n$st');
           return <catalog.DiagnosticTemplateSummary>[];
         });
-    // Labor and goods apart, so neither crowds the other out of a page.
-    Future<List<CatalogService>> sharedOf(ServiceKind type) =>
-        ServiceCatalogService.getCatalogItems(q: q, type: type).catchError((
-          Object e,
-          StackTrace st,
-        ) {
-          if (kDebugMode) debugPrint('ItemForm shared catalog failed: $e\n$st');
-          return <CatalogService>[];
-        });
-    final sharedLaborF = sharedOf(ServiceKind.LABOR);
-    final sharedGoodsF = sharedOf(ServiceKind.GOODS);
     final services = await servicesF;
     final templates = await templatesF;
-    final shared = [...await sharedLaborF, ...await sharedGoodsF];
     if (mounted && seq == _fetchSeq) {
-      // Тенант ижил код эсвэл ижил нэртэйг (том/жижиг үсэг ялгахгүй) өөрөө
-      // бүртгэсэн бол сангийн хуулбарыг давхар харуулахгүй — сервер ч тэр
-      // үед өөрийнхийг нь ашигладаг (lib/services/catalog-adopt.ts).
-      final ownCodes = {
-        for (final s in services)
-          if (s.code != null) '${s.type.name}:${s.code}',
-      };
-      final ownNames = {
-        for (final s in services) '${s.type.name}:${s.name.trim().toLowerCase()}',
-      };
-      final sharedShown = shared
-          .where(
-            (c) =>
-                (c.code == null ||
-                    !ownCodes.contains('${c.type.name}:${c.code}')) &&
-                !ownNames.contains(
-                  '${c.type.name}:${c.name.trim().toLowerCase()}',
-                ),
-          )
-          .toList();
       setState(() {
+        _ownServices = services;
         _templateIds
           ..clear()
           ..addAll(templates.map((t) => t.id));
-        _sharedIds
-          ..clear()
-          ..addAll(sharedShown.map((c) => c.id));
         _allResults = [
           ...services.where((s) => s.type != ServiceKind.DIAGNOSTIC),
-          ...sharedShown,
           ...templates.map(
             (t) => CatalogService(
               id: t.id,
@@ -1580,6 +1591,130 @@ class _ItemFormScreenState extends State<ItemFormScreen> {
         ];
         _searching = false;
       });
+      _syncCatalog();
+    }
+  }
+
+  // ─── Мэдээллийн сан ─────────────────────────────────────────────────────────
+
+  /// Shared-catalog types for the kind filter; none for diagnostics (the
+  /// catalog holds labor and goods only).
+  List<ServiceKind> get _catalogTypes => switch (_kindFilter) {
+    ServiceKind.LABOR => const [ServiceKind.LABOR],
+    ServiceKind.GOODS => const [ServiceKind.GOODS],
+    ServiceKind.DIAGNOSTIC => const [],
+    null => const [ServiceKind.LABOR, ServiceKind.GOODS],
+  };
+
+  /// Web parity: 2+ characters, labor or goods.
+  bool get _catalogAllowed =>
+      _searchCtrl.text.trim().length >= 2 && _catalogTypes.isNotEmpty;
+
+  /// Called inside `setState`: hides the section and drops any in-flight
+  /// answer.
+  void _resetCatalog() {
+    _catalogSeq++;
+    _catalogOpen = false;
+    _catalogSearching = false;
+    _catalogError = null;
+    _catalogResults = const [];
+    _catalogQuery = '';
+    _catalogKind = null;
+    _sharedIds.clear();
+  }
+
+  /// After the own list or its filters change: search the shared catalog
+  /// when the own list shows nothing (the API's documented app flow), or
+  /// follow the filter if the section is already open.
+  void _syncCatalog() {
+    if (!mounted) return;
+    final q = _searchCtrl.text.trim();
+    if (!_catalogAllowed) {
+      if (_catalogOpen) setState(_resetCatalog);
+      return;
+    }
+    final stale = _catalogQuery != q || _catalogKind != _kindFilter;
+    if (_catalogOpen ? stale : _filtered.isEmpty) _searchCatalog(q);
+  }
+
+  Future<void> _searchCatalog(String q) async {
+    final types = _catalogTypes;
+    if (q.length < 2 || types.isEmpty) return;
+    final seq = ++_catalogSeq;
+    setState(() {
+      _catalogOpen = true;
+      _catalogSearching = true;
+      _catalogError = null;
+      _catalogQuery = q;
+      _catalogKind = _kindFilter;
+    });
+    try {
+      final lists = await Future.wait(
+        types.map((t) => ServiceCatalogService.getCatalogItems(type: t, q: q)),
+      );
+      if (!mounted || seq != _catalogSeq) return;
+      // Тенант ижил код эсвэл ижил нэртэйг (том/жижиг үсэг ялгахгүй) өөрөө
+      // бүртгэсэн бол сангийн хуулбарыг давхар харуулахгүй — сервер ч тэр
+      // үед өөрийнхийг нь ашигладаг.
+      final ownCodes = {
+        for (final s in _ownServices)
+          if (s.code != null) '${s.type.name}:${s.code}',
+      };
+      final ownNames = {
+        for (final s in _ownServices)
+          '${s.type.name}:${s.name.trim().toLowerCase()}',
+      };
+      final shown = [
+        for (final c in lists.expand((l) => l))
+          if ((c.code == null ||
+                  !ownCodes.contains('${c.type.name}:${c.code}')) &&
+              !ownNames.contains('${c.type.name}:${c.name.trim().toLowerCase()}'))
+            c,
+      ];
+      setState(() {
+        _catalogResults = shown;
+        _sharedIds
+          ..clear()
+          ..addAll(shown.map((c) => c.id));
+        _catalogSearching = false;
+      });
+    } catch (e, st) {
+      if (kDebugMode) debugPrint('ItemForm shared catalog failed: $e\n$st');
+      if (!mounted || seq != _catalogSeq) return;
+      setState(() {
+        _catalogResults = const [];
+        _sharedIds.clear();
+        _catalogSearching = false;
+        _catalogError = 'Мэдээллийн сангаас хайж чадсангүй.';
+      });
+    }
+  }
+
+  void _setKindFilter(ServiceKind? kind) {
+    setState(() {
+      _kindFilter = kind;
+      _laborCategoryFilter = null;
+    });
+    _syncCatalog();
+  }
+
+  /// «Сангаас дахин хайх»: drop the picked shared line and show the catalog
+  /// results again, the search text kept.
+  void _backToCatalog() {
+    setState(() {
+      _selectedServiceId = null;
+      _selectedTemplateId = null;
+      _selectedCatalogItemId = null;
+      _pickedCatalog = null;
+      _serviceSelected = false;
+      _validationError = null;
+      _descCtrl.clear();
+      _priceCtrl.clear();
+      _qtyCtrl.text = '1';
+      _kind = ItemKind.LABOR;
+    });
+    if (!_catalogOpen || _catalogError != null) {
+      _searchCatalog(_searchCtrl.text.trim());
     }
   }
 
@@ -1601,6 +1736,7 @@ class _ItemFormScreenState extends State<ItemFormScreen> {
       _selectedServiceId = isTemplate || isShared ? null : svc.id;
       _selectedTemplateId = isTemplate ? svc.id : null;
       _selectedCatalogItemId = isShared ? svc.id : null;
+      _pickedCatalog = isShared ? svc : null;
       _kind = _toItemKind(svc.type);
       _descCtrl.text = svc.name;
       _priceCtrl.text = formatPriceInput(svc.price.toString());
@@ -1615,6 +1751,7 @@ class _ItemFormScreenState extends State<ItemFormScreen> {
       _selectedServiceId = null;
       _selectedTemplateId = null;
       _selectedCatalogItemId = null;
+      _pickedCatalog = null;
       _serviceSelected = false;
       _searchCtrl.clear();
       _descCtrl.clear();
@@ -1745,6 +1882,22 @@ class _ItemFormScreenState extends State<ItemFormScreen> {
     }
   }
 
+  Widget _catalogSection({required bool ownEmpty}) {
+    final q = _searchCtrl.text.trim();
+    return CatalogFallbackSection(
+      query: q,
+      ownEmpty: ownEmpty,
+      // Own-empty: the search starts in the same frame; spinner until then.
+      searching: _catalogSearching || !_catalogOpen,
+      results: _catalogResults,
+      error: _catalogError,
+      onRetry: () => _searchCatalog(q),
+      onPick: _selectService,
+      onManual: widget.canEditPrice ? _openManual : null,
+      onClose: ownEmpty ? null : () => setState(_resetCatalog),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -1824,20 +1977,15 @@ class _ItemFormScreenState extends State<ItemFormScreen> {
                       _KindFilterChip(
                         label: 'Бүгд',
                         active: _kindFilter == null,
-                        onTap: () => setState(() {
-                          _kindFilter = null;
-                          _laborCategoryFilter = null;
-                        }),
+                        onTap: () => _setKindFilter(null),
                       ),
                       ...ServiceKind.values.map(
                         (k) => _KindFilterChip(
                           label: k.label,
                           active: _kindFilter == k,
                           color: context.itemKindColor(_toItemKind(k)),
-                          onTap: () => setState(() {
-                            _kindFilter = _kindFilter == k ? null : k;
-                            _laborCategoryFilter = null;
-                          }),
+                          onTap: () =>
+                              _setKindFilter(_kindFilter == k ? null : k),
                         ),
                       ),
                     ],
@@ -1854,19 +2002,24 @@ class _ItemFormScreenState extends State<ItemFormScreen> {
                         _KindFilterChip(
                           label: 'Бүгд',
                           active: _laborCategoryFilter == null,
-                          onTap: () =>
-                              setState(() => _laborCategoryFilter = null),
+                          onTap: () {
+                            setState(() => _laborCategoryFilter = null);
+                            _syncCatalog();
+                          },
                         ),
                         ..._laborCategories.map(
                           (cat) => _KindFilterChip(
                             label: cat.name,
                             active: _laborCategoryFilter == cat.id,
-                            onTap: () => setState(
-                              () => _laborCategoryFilter =
-                                  _laborCategoryFilter == cat.id
-                                  ? null
-                                  : cat.id,
-                            ),
+                            onTap: () {
+                              setState(
+                                () => _laborCategoryFilter =
+                                    _laborCategoryFilter == cat.id
+                                    ? null
+                                    : cat.id,
+                              );
+                              _syncCatalog();
+                            },
                           ),
                         ),
                       ],
@@ -1936,14 +2089,9 @@ class _ItemFormScreenState extends State<ItemFormScreen> {
                                         svc.name,
                                         style: context.textStyles.bodyMedium,
                                       ),
-                                      if (svc.laborCategory != null ||
-                                          _sharedIds.contains(svc.id))
+                                      if (svc.laborCategory != null)
                                         Text(
-                                          [
-                                            ?svc.laborCategory?.name,
-                                            if (_sharedIds.contains(svc.id))
-                                              'Нэгдсэн сан',
-                                          ].join(' · '),
+                                          svc.laborCategory!.name,
                                           style: context.textStyles.caption,
                                         ),
                                     ],
@@ -1968,6 +2116,9 @@ class _ItemFormScreenState extends State<ItemFormScreen> {
                       },
                     ),
                   )
+                else if (!_searching && _catalogAllowed)
+                  // Own list has nothing: the shared catalog stands in.
+                  _catalogSection(ownEmpty: true)
                 else if (!_searching)
                   Center(
                     child: Padding(
@@ -1990,6 +2141,17 @@ class _ItemFormScreenState extends State<ItemFormScreen> {
                       ),
                     ),
                   ),
+                // Own results found: the shared catalog only on request.
+                if (_filtered.isNotEmpty && _catalogAllowed) ...[
+                  const SizedBox(height: 10),
+                  if (_catalogOpen)
+                    _catalogSection(ownEmpty: false)
+                  else
+                    _CatalogSearchRow(
+                      query: _searchCtrl.text.trim(),
+                      onTap: () => _searchCatalog(_searchCtrl.text.trim()),
+                    ),
+                ],
               ] else ...[
                 // Selected service badge
                 Container(
@@ -2020,6 +2182,10 @@ class _ItemFormScreenState extends State<ItemFormScreen> {
                           ),
                         ),
                       ),
+                      if (_selectedCatalogItemId != null) ...[
+                        const OpsPill('Нэгдсэн сан', tone: OpsTone.info),
+                        const SizedBox(width: 8),
+                      ],
                       GestureDetector(
                         onTap: _clearService,
                         child: Icon(
@@ -2031,6 +2197,30 @@ class _ItemFormScreenState extends State<ItemFormScreen> {
                     ],
                   ),
                 ),
+                // A shared-catalog pick: what the catalog holds, and the way
+                // back to its results (web «Сангаас дахин хайх» / «Болих»).
+                if (_pickedCatalog case final picked?) ...[
+                  const SizedBox(height: 6),
+                  Text(
+                    'Сан: ${[picked.name, ?picked.code, formatMoneyNum(picked.price)].join(' · ')}',
+                    style: context.textStyles.caption,
+                  ),
+                  Wrap(
+                    spacing: 4,
+                    children: [
+                      TextButton.icon(
+                        key: const ValueKey('item_form_catalog_again'),
+                        onPressed: _backToCatalog,
+                        icon: const Icon(Icons.travel_explore_rounded, size: 18),
+                        label: const Text('Сангаас дахин хайх'),
+                      ),
+                      TextButton(
+                        onPressed: _clearService,
+                        child: const Text('Болих'),
+                      ),
+                    ],
+                  ),
+                ],
                 const SizedBox(height: 16),
               ],
             ],
@@ -2055,6 +2245,7 @@ class _ItemFormScreenState extends State<ItemFormScreen> {
                                 _selectedServiceId = null;
                                 _selectedTemplateId = null;
                                 _selectedCatalogItemId = null;
+                                _pickedCatalog = null;
                               }),
                         child: Container(
                           padding: const EdgeInsets.symmetric(
@@ -2144,6 +2335,17 @@ class _ItemFormScreenState extends State<ItemFormScreen> {
                   style: context.textStyles.caption,
                 ),
               ],
+              if (_selectedCatalogItemId != null) ...[
+                const SizedBox(height: 12),
+                Text(
+                  'Нэмэхэд энэ ${_kind == ItemKind.PART ? 'сэлбэг' : 'ажил'} '
+                  'таны «Үйлчилгээ» жагсаалтад дээрх '
+                  '${widget.canEditPrice ? 'нэр, үнээр' : 'нэрээр'} '
+                  'бүртгэгдэж, дараагийн удаа өөрийн жагсаалтаас шууд олдоно.',
+                  key: const ValueKey('item_form_catalog_note'),
+                  style: context.textStyles.caption,
+                ),
+              ],
               const SizedBox(height: 24),
               SizedBox(
                 width: double.infinity,
@@ -2160,6 +2362,47 @@ class _ItemFormScreenState extends State<ItemFormScreen> {
       ),
     );
   }
+}
+
+/// «“…” — мэдээллийн сангаас хайх» under the user's own results (web
+/// parity): the shared catalog on request when the own list has matches
+/// but not the one wanted.
+class _CatalogSearchRow extends StatelessWidget {
+  const _CatalogSearchRow({required this.query, required this.onTap});
+
+  final String query;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => AppCard(
+    key: const ValueKey('item_form_catalog_search'),
+    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+    onTap: onTap,
+    child: Row(
+      children: [
+        Icon(Icons.travel_explore_rounded, size: 20, color: context.opsAccent),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                '«$query» — мэдээллийн сангаас хайх',
+                style: context.textStyles.bodyMedium.copyWith(
+                  color: context.opsAccent,
+                ),
+              ),
+              Text(
+                'Өөрийн жагсаалтад олдохгүй бол',
+                style: context.textStyles.caption,
+              ),
+            ],
+          ),
+        ),
+        Icon(Icons.chevron_right, size: 16, color: context.opsTextHint),
+      ],
+    ),
+  );
 }
 
 class _KindFilterChip extends StatelessWidget {

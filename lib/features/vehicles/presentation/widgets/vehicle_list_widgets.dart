@@ -28,10 +28,18 @@ import 'package:carservice_business/features/vehicles/presentation/controllers/v
 /// primitive owns its internal `ListView` outright and has no seam for an
 /// append-only load-more footer; this widget needs both in one scroll view.
 class VehicleListView extends StatefulWidget {
-  const VehicleListView({super.key, required this.controller, this.onTap});
+  const VehicleListView({
+    super.key,
+    required this.controller,
+    this.onTap,
+    this.autofocus = false,
+  });
 
   final VehicleListController controller;
   final ValueChanged<Vehicle>? onTap;
+
+  /// Focus the search box on open (the «Дугаар хайх» shortcut).
+  final bool autofocus;
 
   @override
   State<VehicleListView> createState() => _VehicleListViewState();
@@ -68,6 +76,7 @@ class _VehicleListViewState extends State<VehicleListView>
           ListSearchBar(
             controller: _searchController,
             hintText: 'Дугаар, марк, VIN, эзэмшигч',
+            autofocus: widget.autofocus,
             onChanged: controller.setQuery,
             onClear: () {
               _searchController.clear();

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:carservice_business/core/widgets/unsaved_changes_guard.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
@@ -97,6 +98,9 @@ class _CreateServiceBodyState extends State<_CreateServiceBody> {
   late final TextEditingController _durationCtrl;
   late final TextEditingController _reminderCtrl;
   late final TextEditingController _descCtrl;
+
+  /// Set by the form's first edit; arms the leave guard.
+  bool _dirty = false;
 
   @override
   void initState() {
@@ -227,6 +231,18 @@ class _CreateServiceBodyState extends State<_CreateServiceBody> {
     final errors = ctrl.fieldErrors;
     final isEditing = ctrl.isEditing;
 
+    return UnsavedChangesGuard(
+      hasChanges: _dirty && !ctrl.submitting,
+      child: _page(context, ctrl, errors, isEditing),
+    );
+  }
+
+  Widget _page(
+    BuildContext context,
+    CreateServiceController ctrl,
+    Map<String, String> errors,
+    bool isEditing,
+  ) {
     return Scaffold(
       backgroundColor: context.colors.background,
       appBar: AppBar(
@@ -236,6 +252,9 @@ class _CreateServiceBodyState extends State<_CreateServiceBody> {
           ? const Center(child: CircularProgressIndicator())
           : Form(
               key: _formKey,
+              onChanged: () {
+                if (!_dirty) setState(() => _dirty = true);
+              },
               child: SingleChildScrollView(
                 padding: const EdgeInsets.all(16),
                 child: Column(

@@ -5,7 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
-import 'package:url_launcher/url_launcher.dart';
+import 'package:carservice_business/core/widgets/phone_link.dart';
 
 import 'package:carservice_business/app/router.dart';
 import 'package:carservice_business/app/theme/app_theme.dart';
@@ -215,6 +215,28 @@ class _AppointmentDetailBody extends StatelessWidget {
     await _run(context, () => controller.changeAssignee(next));
   }
 
+  /// Reject / no-show close the appointment for good: ask first, then run
+  /// it like every other lifecycle action.
+  Future<void> _confirmThenRun(
+    BuildContext context, {
+    required String title,
+    required String message,
+    required String confirmLabel,
+    required IconData icon,
+    required Future<Result<Object?>> Function() action,
+  }) async {
+    final ok = await ConfirmSheet.show(
+      context,
+      title: title,
+      message: message,
+      confirmLabel: confirmLabel,
+      icon: icon,
+      isDangerous: true,
+    );
+    if (!ok || !context.mounted) return;
+    await _run(context, action);
+  }
+
   Future<void> _cancel(BuildContext context) async {
     final ok = await ConfirmSheet.show(
       context,
@@ -268,29 +290,36 @@ class _AppointmentDetailBody extends StatelessWidget {
     final controller = context.read<AppointmentDetailController>();
     final appointment = controller.appointment;
     if (appointment == null) return;
-    // Staff-created appointments carry a customer but no vehicle. The server
-    // only needs the customer to match, so open the create form prefilled
-    // with the customer and linked by appointmentId; the vehicle is picked
-    // there.
-    final Result<ServiceOrderSummary> result;
-    if (appointment.vehicle?.id == null) {
-      final customer = appointment.customer!;
-      final created = await AppNav.to<ServiceOrderSummary>(
-        CreateOrderScreen(
-          repository: controller.ordersRepository,
-          appointmentId: appointment.id,
-          initialCustomer: CustomerSummary(
-            id: customer.id!,
-            fullName: customer.fullName,
-            phone: customer.phone ?? appointment.account?.phone ?? '',
-          ),
+    // Always through the create form (like Today's timeline), prefilled
+    // with the appointment's customer, car and branch and linked by
+    // appointmentId — so work, parts and the intake can be added before
+    // saving. Staff-created appointments carry no car; it is picked there.
+    final customer = appointment.customer!;
+    final vehicleRef = appointment.vehicle;
+    final created = await AppNav.to<ServiceOrderSummary>(
+      CreateOrderScreen(
+        repository: controller.ordersRepository,
+        appointmentId: appointment.id,
+        initialBranchId: appointment.branch?.id,
+        initialNotes: appointment.note,
+        initialCustomer: CustomerSummary(
+          id: customer.id!,
+          fullName: customer.fullName,
+          phone: customer.phone ?? appointment.account?.phone ?? '',
         ),
-      );
-      if (created == null) return;
-      result = Ok(created);
-    } else {
-      result = await controller.convertToOrder();
-    }
+        initialVehicle: vehicleRef?.id == null
+            ? null
+            : VehicleSummary(
+                id: vehicleRef!.id!,
+                plate: vehicleRef.plate ?? '',
+                make: vehicleRef.make ?? '',
+                model: vehicleRef.model ?? '',
+                customerId: customer.id,
+              ),
+      ),
+    );
+    if (created == null) return;
+    final Result<ServiceOrderSummary> result = Ok(created);
     if (!context.mounted) return;
     switch (result) {
       case Ok(:final value):
@@ -342,17 +371,26 @@ class _AppointmentDetailBody extends StatelessWidget {
             onConfirm: () => _confirm(context),
             canAssign: canAssign,
             onChangeAssignee: () => _changeAssignee(context),
-            onReject: () => _run(
+            onReject: () => _confirmThenRun(
               context,
-              () => context.read<AppointmentDetailController>().reject(),
+              title: 'Цаг захиалгаас татгалзах уу?',
+              message: 'Үйлчлүүлэгчийн цаг захиалга «Татгалзсан» болно.',
+              confirmLabel: 'Татгалзах',
+              icon: Icons.block_rounded,
+              action: () => context.read<AppointmentDetailController>().reject(),
             ),
             onArrived: () => _run(
               context,
               () => context.read<AppointmentDetailController>().markArrived(),
             ),
-            onNoShow: () => _run(
+            onNoShow: () => _confirmThenRun(
               context,
-              () => context.read<AppointmentDetailController>().markNoShow(),
+              title: 'Үйлчлүүлэгч ирээгүй гэж тэмдэглэх үү?',
+              message: 'Цаг захиалга «Ирээгүй» төлөвт шилжинэ.',
+              confirmLabel: 'Ирээгүй',
+              icon: Icons.person_off_outlined,
+              action: () =>
+                  context.read<AppointmentDetailController>().markNoShow(),
             ),
             onCancel: () => _cancel(context),
             onReschedule: () => _reschedule(context),
@@ -726,7 +764,7 @@ class _CustomerRow extends StatelessWidget {
           IconButton.filledTonal(
             key: const ValueKey('appointment_call_button'),
             tooltip: 'Залгах',
-            onPressed: () => launchUrl(Uri(scheme: 'tel', path: phone.trim())),
+            onPressed: () => callPhone(phone),
             icon: const Icon(Icons.call_outlined),
           ),
       ],

@@ -38,6 +38,33 @@ class CreateAppointmentController extends ChangeNotifier {
         initialDate.month,
         initialDate.day,
       );
+      // A calendar cell carries its time too: preselect that slot once the
+      // day's slots load (if it is still bookable).
+      if (initialDate.hour != 0 || initialDate.minute != 0) {
+        _preferredTime = (initialDate.hour, initialDate.minute);
+      }
+    }
+  }
+
+  /// Time of the calendar cell the form was opened from; used once.
+  (int, int)? _preferredTime;
+
+  void _applyPreferredTime(List<AppointmentSlot> slots) {
+    final wanted = _preferredTime;
+    if (wanted == null || selectedSlot != null) return;
+    _preferredTime = null;
+    final (hour, minute) = wanted;
+    final label =
+        '${hour.toString().padLeft(2, '0')}:${minute.toString().padLeft(2, '0')}';
+    for (final s in slots) {
+      final at = parseBusinessTime(s.iso);
+      final matches =
+          s.time == label ||
+          (at != null && at.hour == hour && at.minute == minute);
+      if (matches && isSlotBookable(s)) {
+        selectedSlot = s;
+        return;
+      }
     }
   }
 
@@ -151,6 +178,18 @@ class CreateAppointmentController extends ChangeNotifier {
       selectedSlot != null &&
       isSlotBookable(selectedSlot!) &&
       (!canAssign || assignee != null);
+
+  /// Something the user picked or typed: back then asks before discarding it.
+  bool get hasUserInput =>
+      !submitting &&
+      (selectedCustomer != null ||
+          selectedVehicle != null ||
+          selectedCategoryIds.isNotEmpty ||
+          _userPickedSlot ||
+          noteCtrl.text.trim().isNotEmpty);
+
+  /// A slot the user tapped (not the calendar cell's preselected one).
+  bool _userPickedSlot = false;
 
   DateTime? get requestedAt {
     final slot = selectedSlot;
@@ -330,6 +369,7 @@ class CreateAppointmentController extends ChangeNotifier {
               ? refreshed
               : null;
         }
+        _applyPreferredTime(value.slots);
       case Err(:final error):
         availability = null;
         slotsError = error;
@@ -342,6 +382,7 @@ class CreateAppointmentController extends ChangeNotifier {
 
   void selectSlot(AppointmentSlot slot) {
     if (!isSlotBookable(slot)) return;
+    _userPickedSlot = true;
     selectedSlot = slot;
     fieldErrors = null;
     notifyListeners();

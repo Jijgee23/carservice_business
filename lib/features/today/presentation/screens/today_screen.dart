@@ -124,8 +124,54 @@ class _TodayScreenState extends State<TodayScreen> {
     });
   }
 
+  // ─── Working branch ───────────────────────────────────────────────────────
+  // Switching branch (Меню → Солих) reloads the board at once instead of
+  // showing the old branch until the next minute's poll.
+
+  WorkingBranchController? _branch;
+  String? _branchSelection;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    WorkingBranchController? next;
+    try {
+      next = context.read<WorkingBranchController>();
+    } on ProviderNotFoundException {
+      next = null; // tests and embeds without the shell
+    }
+    if (identical(next, _branch)) return;
+    _branch?.removeListener(_onBranchChanged);
+    _branch = next;
+    _branchSelection = next?.selection;
+    next?.addListener(_onBranchChanged);
+  }
+
+  void _onBranchChanged() {
+    final selection = _branch?.selection;
+    if (!mounted) return;
+    setState(() {}); // the branch line under the title
+    if (selection == _branchSelection) return;
+    _branchSelection = selection;
+    _controller.load();
+    if (_apptStarted) _apptController.load();
+  }
+
+  /// «Салбар: …» under the title — only for users with several branches.
+  String? get _branchLabel {
+    final branch = _branch;
+    if (branch == null || branch.options.branches.length < 2) return null;
+    if (branch.isAllBranches) return 'Бүх салбар';
+    final id = branch.selectedBranchId;
+    for (final b in branch.options.branches) {
+      if (b.id == id) return b.name;
+    }
+    return null;
+  }
+
   @override
   void dispose() {
+    _branch?.removeListener(_onBranchChanged);
     if (widget.controller == null) _controller.dispose();
     if (widget.appointmentsController == null) _apptController.dispose();
     super.dispose();
@@ -417,7 +463,12 @@ class _TodayScreenState extends State<TodayScreen> {
         key: const ValueKey('today_search'),
         icon: Icons.manage_search_rounded,
         label: 'Дугаар хайх',
-        onTap: () => AppNav.push<void>(AppRoutes.search),
+        // Plate search: open on the vehicle tab when the user may see it.
+        onTap: () => AppNav.push<void>(
+          canSeeView(_user, 'vehicles')
+              ? '${AppRoutes.search}?tab=vehicles'
+              : AppRoutes.search,
+        ),
       ),
     if (canSeeView(_user, 'services'))
       HomeQuickAction(
@@ -465,6 +516,7 @@ class _TodayScreenState extends State<TodayScreen> {
             controller: _controller,
             quickActions: _quickActions,
             subscription: _sub,
+            branchLabel: _branchLabel,
           );
           return switch (_controller.state) {
             AsyncLoading() => Column(
@@ -571,6 +623,7 @@ class _TodayScreenState extends State<TodayScreen> {
                 ? _appointmentsPane
                 : null,
             appointmentsController: _apptController,
+            onCreate: _canCreate ? _create : null,
           );
     if (!showAppointmentsColumn) return boardContent;
     return Row(
@@ -606,11 +659,16 @@ class _Header extends StatelessWidget {
     required this.controller,
     required this.quickActions,
     required this.subscription,
+    this.branchLabel,
   });
 
   final TodayOrdersController controller;
   final List<HomeQuickAction> quickActions;
   final SubscriptionStatus? subscription;
+
+  /// The working branch, so staff with several branches see whose board
+  /// this is.
+  final String? branchLabel;
 
   @override
   Widget build(BuildContext context) {
@@ -686,6 +744,24 @@ class _Header extends StatelessWidget {
               HomeSeeAllButton(onPressed: () => AppNav.go(AppRoutes.orders)),
             ],
           ),
+          if (branchLabel != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 2),
+              child: Row(
+                children: [
+                  Icon(Icons.store_outlined, size: 14, color: t.mutedText),
+                  const SizedBox(width: 4),
+                  Expanded(
+                    child: Text(
+                      'Салбар: $branchLabel',
+                      key: const ValueKey('today_branch_label'),
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 12, color: t.mutedText),
+                    ),
+                  ),
+                ],
+              ),
+            ),
         ],
       ),
     );
@@ -990,10 +1066,14 @@ class _NarrowBoard extends StatelessWidget {
     required this.onApptToggle,
     required this.appointmentsPaneBuilder,
     required this.appointmentsController,
+    this.onCreate,
   });
 
   final Widget header;
   final TodayBoard board;
+
+  /// «Хүлээн авах» from the empty board; null without `orders.create`.
+  final VoidCallback? onCreate;
   final Future<void> Function() onRefresh;
   final _CardBuilder cardFor;
   final bool showAppointments;
@@ -1031,7 +1111,7 @@ class _NarrowBoard extends StatelessWidget {
               hasScrollBody: false,
               child: Padding(
                 padding: EdgeInsets.only(bottom: navInset),
-                child: const _EmptyBoard(),
+                child: _EmptyBoard(onCreate: onCreate),
               ),
             )
           else
@@ -1155,17 +1235,34 @@ class _EmptyLane extends StatelessWidget {
 }
 
 class _EmptyBoard extends StatelessWidget {
-  const _EmptyBoard();
+  const _EmptyBoard({this.onCreate});
+
+  /// Shows a «Хүлээн авах» button so an empty morning has a next step.
+  final VoidCallback? onCreate;
 
   @override
   Widget build(BuildContext context) => Center(
     child: Padding(
       padding: const EdgeInsets.all(24),
-      child: Text(
-        'Өнөөдөр засварын хуудас алга',
-        key: const ValueKey('today_empty'),
-        textAlign: TextAlign.center,
-        style: TextStyle(color: context.opsTextHint),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            'Өнөөдөр засварын хуудас алга',
+            key: const ValueKey('today_empty'),
+            textAlign: TextAlign.center,
+            style: TextStyle(color: context.opsTextHint),
+          ),
+          if (onCreate != null) ...[
+            const SizedBox(height: 12),
+            OutlinedButton.icon(
+              key: const ValueKey('today_empty_create'),
+              onPressed: onCreate,
+              icon: const Icon(Icons.add_rounded, size: 18),
+              label: const Text('Хүлээн авах'),
+            ),
+          ],
+        ],
       ),
     ),
   );

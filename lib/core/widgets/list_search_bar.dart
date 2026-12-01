@@ -20,6 +20,7 @@ class ListSearchBar extends StatelessWidget {
     this.activeFilters = 0,
     this.filterKey,
     this.loading = false,
+    this.autofocus = false,
     this.padding = const EdgeInsets.fromLTRB(12, 0, 12, 8),
   });
 
@@ -35,6 +36,10 @@ class ListSearchBar extends StatelessWidget {
 
   /// A small spinner in place of the clear button while the list reloads.
   final bool loading;
+
+  /// Opens the keyboard on first build — for screens whose whole purpose is
+  /// the search (the global «Хайлт» page).
+  final bool autofocus;
   final EdgeInsetsGeometry padding;
 
   @override
@@ -52,6 +57,8 @@ class ListSearchBar extends StatelessWidget {
             child: TextField(
               controller: controller,
               onChanged: onChanged,
+              autofocus: autofocus,
+              textInputAction: TextInputAction.search,
               style: TextStyle(color: colors.textPrimary),
               decoration: InputDecoration(
                 hintText: hintText,

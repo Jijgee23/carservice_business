@@ -5,6 +5,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:carservice_business/core/widgets/unsaved_changes_guard.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
@@ -37,7 +38,17 @@ import 'package:carservice_business/features/vehicles/domain/vehicles_repository
 // NewInspectionScreen өөрөө NewInspectionController provide хийдэг.
 // Ингэснээр screen pop болоход controller автоматаар dispose хийгдэнэ.
 class NewInspectionScreen extends StatelessWidget {
-  const NewInspectionScreen({super.key});
+  const NewInspectionScreen({
+    super.key,
+    this.initialVehicle,
+    this.initialCustomer,
+  });
+
+  /// Opened from a vehicle's (or a one-car customer's) page: the picked
+  /// template goes straight to the checklist for this car, skipping the
+  /// vehicle search.
+  final VehicleSummary? initialVehicle;
+  final CustomerSummary? initialCustomer;
 
   /// Called from order detail: pre-fills provider and jumps straight to checklist.
   static Future<void> pushFromOrder(
@@ -75,13 +86,19 @@ class NewInspectionScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     return ChangeNotifierProvider(
       create: (_) => NewInspectionController(),
-      child: const _NewInspectionBody(),
+      child: _NewInspectionBody(
+        initialVehicle: initialVehicle,
+        initialCustomer: initialCustomer,
+      ),
     );
   }
 }
 
 class _NewInspectionBody extends StatefulWidget {
-  const _NewInspectionBody();
+  const _NewInspectionBody({this.initialVehicle, this.initialCustomer});
+
+  final VehicleSummary? initialVehicle;
+  final CustomerSummary? initialCustomer;
 
   @override
   State<_NewInspectionBody> createState() => _NewInspectionBodyState();
@@ -171,6 +188,21 @@ class _NewInspectionBodyState extends State<_NewInspectionBody> {
     await prov.selectTemplate(id);
     if (!context.mounted) return;
     if (prov.template == null) return;
+    final vehicle = widget.initialVehicle;
+    if (vehicle != null) {
+      // The car is known: straight to the checklist.
+      prov.setVehicle(
+        vehicle,
+        customer: widget.initialCustomer ?? vehicle.customer,
+      );
+      AppNav.to(
+        ChangeNotifierProvider.value(
+          value: prov,
+          child: const _ChecklistStep(),
+        ),
+      );
+      return;
+    }
     AppNav.to(
       ChangeNotifierProvider.value(value: prov, child: const _VehicleStep()),
     );
@@ -1152,6 +1184,14 @@ class _ChecklistStepState extends State<_ChecklistStep> {
   @override
   Widget build(BuildContext context) {
     final prov = context.watch<NewInspectionController>();
+    return UnsavedChangesGuard(
+      hasChanges: prov.hasUserInput,
+      message: 'Бөглөсөн оношилгооны хариултууд хадгалагдахгүй.',
+      child: _page(context, prov),
+    );
+  }
+
+  Widget _page(BuildContext context, NewInspectionController prov) {
     final t = CarserviceTheme.of(context);
     final sections = prov.sections;
     final subtitle = _vehicleLine(prov);

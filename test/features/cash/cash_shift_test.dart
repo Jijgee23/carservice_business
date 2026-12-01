@@ -270,6 +270,10 @@ void main() {
 
       await tester.tap(find.byKey(const ValueKey('close_shift_submit')));
       await tester.pumpAndSettle();
+      // Closing asks first, naming the difference.
+      expect(find.textContaining('Зөрүү: -5,000₮'), findsOneWidget);
+      await tester.tap(find.text('Хаах'));
+      await tester.pumpAndSettle();
       expect(repo.closed.single, ('sh-1', '115000', ''));
       expect(find.byKey(const ValueKey('cash_shift_none_open')), findsOneWidget);
       await tester.pump(const Duration(seconds: 3));

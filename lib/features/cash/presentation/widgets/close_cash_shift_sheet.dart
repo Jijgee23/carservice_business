@@ -5,6 +5,7 @@ import 'package:carservice_business/core/utils/money_format.dart';
 import 'package:carservice_business/core/utils/price_input.dart';
 import 'package:carservice_business/core/utils/result.dart';
 import 'package:carservice_business/core/widgets/common/ops_kit.dart';
+import 'package:carservice_business/core/widgets/dialogs/confirm_sheet.dart';
 import 'package:carservice_business/features/cash/data/cash_shift_repository.dart';
 import 'package:carservice_business/features/cash/domain/cash_shift.dart';
 import 'package:carservice_business/features/cash/domain/cash_shift_repository.dart';
@@ -72,6 +73,22 @@ class _CloseCashShiftSheetState extends State<CloseCashShiftSheet> {
       });
       return;
     }
+    // Closing locks every payment of the shift — confirm, with the
+    // difference spelled out so a typo in the count is caught here.
+    final diff = cashDifference(_counted.text, _expected);
+    final hasDiff = diff != null && (num.tryParse(diff) ?? 0) != 0;
+    final ok = await ConfirmSheet.show(
+      context,
+      title: 'Ээлж хаах уу?',
+      message: [
+        if (hasDiff) 'Зөрүү: ${formatSignedMoney(diff)}.',
+        'Хаасны дараа энэ ээлжийн төлбөрийг өөрчлөх боломжгүй.',
+      ].join(' '),
+      confirmLabel: 'Хаах',
+      icon: Icons.lock_clock_outlined,
+      isDangerous: hasDiff,
+    );
+    if (!ok || !mounted) return;
     setState(() {
       _submitting = true;
       _error = null;

@@ -12,6 +12,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'package:carservice_business/app/theme/app_theme.dart';
 import 'package:carservice_business/core/widgets/common/common_widgets.dart';
+import 'package:carservice_business/core/widgets/dialogs/confirm_sheet.dart';
 import 'package:carservice_business/core/domain/user.dart';
 import 'package:carservice_business/core/navigation/app_nav.dart';
 import 'package:carservice_business/core/utils/async_value.dart';
@@ -302,7 +303,7 @@ class _LedgerCard extends StatelessWidget {
               canReverse: controller.canDelete,
               reverseBlockedReason: controller.reverseBlockedReason(payment),
               busy: controller.isBusy,
-              onReverse: () => controller.reverse(payment),
+              onReverse: () => _confirmReverse(context, controller, payment),
             ),
           ),
       ],
@@ -426,7 +427,20 @@ Future<void> _openRecordSheet(
       // Every method takes more than 0 and at most the unpaid balance; a
       // larger amount can't be typed at all.
       maxAmount: remaining.isEmpty ? null : remaining,
-      validateAmount: (amount) => validateQPayAmount(amount, remaining),
+      // Re-read after each payment: a partial one keeps the sheet open on
+      // what is left (split payments), and the bound follows it.
+      liveBalance: () {
+        final order = controller.order;
+        return order == null ? remaining : _remainingRaw(order);
+      },
+      rememberChoice: true,
+      validateAmount: (amount) {
+        final order = controller.order;
+        return validateQPayAmount(
+          amount,
+          order == null ? remaining : _remainingRaw(order),
+        );
+      },
       // The QPay button shows even when QPay is not configured; its note
       // then explains it and the button stays off.
       includeQPay: !controller.internalLocked,
@@ -703,6 +717,27 @@ String _remainingRaw(ServiceOrderDetail detail) {
 }
 
 String _displayMoney(Money? money) => formatMoney(money?.raw);
+
+/// A reversal changes the order's balance and the cash shift, so it asks
+/// first — one mistap on the ledger row must not undo a payment.
+Future<void> _confirmReverse(
+  BuildContext context,
+  OrderPaymentController controller,
+  OrderPaymentRecord payment,
+) async {
+  final ok = await ConfirmSheet.show(
+    context,
+    title: 'Төлбөр буцаах уу?',
+    message:
+        '${_displayMoney(payment.amountMoney)} · '
+        '${_methodLabel(payment.method)} төлбөрийг буцаана. '
+        'Үлдэгдэл дахин нэмэгдэнэ.',
+    confirmLabel: 'Буцаах',
+    icon: Icons.undo_rounded,
+    isDangerous: true,
+  );
+  if (ok) await controller.reverse(payment);
+}
 Money? _fallbackMoney(double? value) => value == null ? null : Money(value.toString());
 
 String _methodLabel(OrderPaymentMethod method) => switch (method) {

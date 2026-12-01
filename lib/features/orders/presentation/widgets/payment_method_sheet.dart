@@ -10,6 +10,7 @@ import 'package:carservice_business/features/orders/presentation/widgets/no_cash
 import 'package:carservice_business/features/orders/domain/order.dart';
 import 'package:carservice_business/features/orders/domain/payment_bank.dart';
 import 'package:carservice_business/features/orders/presentation/feature_theme.dart';
+import 'package:carservice_business/core/widgets/dialogs/message.dart';
 
 // Shared payment-method modal (mobile: full-height bottom sheet, list first,
 // tapping an option pushes its detail view). Lives in the orders feature
@@ -184,10 +185,22 @@ class PaymentMethodSheet extends StatefulWidget {
     this.banksLoading,
     this.banksFailed,
     this.onRetryBanks,
+    this.liveBalance,
+    this.rememberChoice = false,
   });
 
   final List<PaymentBank> banks;
   final String title;
+
+  /// The unpaid balance as it is now (re-read after every recorded payment).
+  /// With it a partial payment keeps the sheet open for the next part — a
+  /// split payment — with the amount set to what is left; it overrides
+  /// [balance] and [maxAmount].
+  final String Function()? liveBalance;
+
+  /// Record mode starts on the method the last payment used (this session),
+  /// so a cashier who takes card all day doesn't re-pick it every time.
+  final bool rememberChoice;
 
   /// Raw outstanding amount, shown under the title as «Үлдэгдэл …₮».
   final String? balance;
@@ -279,6 +292,9 @@ class PaymentMethodSheet extends StatefulWidget {
   State<PaymentMethodSheet> createState() => _PaymentMethodSheetState();
 }
 
+/// The method of the last payment recorded with [PaymentMethodSheet.rememberChoice].
+PaymentChoice? _lastRecordedChoice;
+
 class _PaymentMethodSheetState extends State<PaymentMethodSheet> {
   late final TextEditingController _amount = TextEditingController(
     text: liveFormatPriceInput(widget.defaultAmount),
@@ -327,8 +343,11 @@ class _PaymentMethodSheetState extends State<PaymentMethodSheet> {
   void initState() {
     super.initState();
     final options = _options;
+    final preferred =
+        widget.initial ??
+        (widget.rememberChoice && !_pickerMode ? _lastRecordedChoice : null);
     _selected = options.firstWhere(
-      (o) => widget.initial != null && o.choice == widget.initial,
+      (o) => preferred != null && o.choice == preferred,
       orElse: () => options.isEmpty
           ? const PaymentOption(PaymentChoice(OrderPaymentMethod.CASH))
           : options.first,
@@ -394,8 +413,26 @@ class _PaymentMethodSheetState extends State<PaymentMethodSheet> {
 
   Future<void> _record(PaymentOption option) async {
     final ok = await widget.onRecord!(option.choice, _rawAmount);
-    if (ok && mounted) Navigator.of(context).pop();
+    if (!ok || !mounted) return;
+    if (widget.rememberChoice) _lastRecordedChoice = option.choice;
+    final left = widget.liveBalance?.call();
+    final settled = widget.isSettled?.call() ?? false;
+    if (left != null && !settled && (double.tryParse(left) ?? 0) > 0) {
+      // Split payment: stay open for the next part, preset to what is left.
+      setState(() {
+        _amount.text = liveFormatPriceInput(left);
+        _amountError = null;
+      });
+      messageComplete('Төлбөр бүртгэгдлээ. Үлдэгдэл: ${formatMoney(left)}');
+      return;
+    }
+    Navigator.of(context).pop();
   }
+
+  /// Current balance / upper bound: live when [PaymentMethodSheet.liveBalance]
+  /// is given.
+  String? get _balance => widget.liveBalance?.call() ?? widget.balance;
+  String? get _maxAmount => widget.liveBalance?.call() ?? widget.maxAmount;
 
   @override
   Widget build(BuildContext context) {
@@ -439,7 +476,7 @@ class _PaymentMethodSheetState extends State<PaymentMethodSheet> {
       children: [
         _SheetHeader(
           title: widget.title,
-          balance: widget.balance,
+          balance: _balance,
           onBack: stage == _Stage.form ? null : _back,
         ),
         Divider(height: 1, color: context.opsDivider),
@@ -547,7 +584,7 @@ class _PaymentMethodSheetState extends State<PaymentMethodSheet> {
       _AmountField(
         controller: _amount,
         errorText: _amountError,
-        maxAmount: double.tryParse(widget.maxAmount ?? ''),
+        maxAmount: double.tryParse(_maxAmount ?? ''),
         onChanged: () {
           if (_amountError != null) setState(() => _amountError = null);
         },

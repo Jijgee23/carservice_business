@@ -361,14 +361,27 @@ class SectionDivider extends StatelessWidget {
 class EmptyState extends StatelessWidget {
   final String message;
   final IconData icon;
+
+  /// Optional next step under the message (e.g. «Шинэ засварын хуудас»,
+  /// «Шүүлтүүр арилгах»), so an empty screen is never a dead end.
+  final String? actionLabel;
+  final IconData? actionIcon;
+  final VoidCallback? onAction;
+  final Key? actionKey;
+
   const EmptyState({
     super.key,
     required this.message,
     this.icon = Icons.inbox_outlined,
+    this.actionLabel,
+    this.actionIcon,
+    this.onAction,
+    this.actionKey,
   });
 
   @override
   Widget build(BuildContext context) {
+    final label = actionLabel;
     return Center(
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -377,10 +390,20 @@ class EmptyState extends StatelessWidget {
           const SizedBox(height: 16),
           Text(
             message,
+            textAlign: TextAlign.center,
             style: context.textStyles.body.copyWith(
               color: context.colors.textSecondary,
             ),
           ),
+          if (label != null && onAction != null) ...[
+            const SizedBox(height: 16),
+            OutlinedButton.icon(
+              key: actionKey,
+              onPressed: onAction,
+              icon: Icon(actionIcon ?? Icons.add_rounded, size: 18),
+              label: Text(label),
+            ),
+          ],
         ],
       ),
     );

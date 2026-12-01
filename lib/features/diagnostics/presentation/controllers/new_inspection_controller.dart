@@ -70,6 +70,15 @@ class NewInspectionController extends ChangeNotifier {
   String get generalNote => _generalNote;
   bool get submitting => _submitting;
 
+  /// Answers, notes, photos or a general note entered on the checklist: back
+  /// then asks before discarding them.
+  bool get hasUserInput =>
+      !_submitting &&
+      (_answers.isNotEmpty ||
+          _notes.values.any((n) => n.trim().isNotEmpty) ||
+          _photos.values.any((p) => p.isNotEmpty) ||
+          _generalNote.trim().isNotEmpty);
+
   List<TemplateSection> get sections => _template?.schema.sections ?? [];
   TemplateSection? get currentSectionData =>
       sections.isNotEmpty ? sections[_currentSection] : null;

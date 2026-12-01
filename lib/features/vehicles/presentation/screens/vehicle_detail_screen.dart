@@ -20,6 +20,14 @@ import 'package:carservice_business/features/vehicles/presentation/controllers/v
 import 'package:carservice_business/features/diagnostics/presentation/controllers/new_inspection_controller.dart';
 import 'package:carservice_business/features/diagnostics/presentation/screens/new_inspection_screen.dart';
 import 'package:carservice_business/core/navigation/app_nav.dart';
+import 'package:carservice_business/core/widgets/phone_link.dart';
+import 'package:carservice_business/app/router.dart';
+import 'package:carservice_business/features/appointments/domain/appointment.dart';
+import 'package:carservice_business/features/appointments/presentation/screens/appointment_detail_route.dart';
+import 'package:carservice_business/features/orders/domain/order.dart';
+import 'package:carservice_business/features/orders/domain/orders_repository.dart';
+import 'package:carservice_business/features/orders/presentation/screens/create_order_screen.dart';
+import 'package:carservice_business/core/domain/diagnostic.dart' as core;
 
 /// Vehicle detail, delete and HUR-refresh screen — `P3-F5`.
 ///
@@ -93,10 +101,14 @@ class _Scaffold extends StatelessWidget {
   /// Restored for DM-01 parity. Pushes a bare `NewInspectionController`,
   /// exactly as the legacy screen's FAB did.
   void _startInspection(BuildContext context) {
+    final vehicle = controller.vehicle;
     AppNav.to(
       ChangeNotifierProvider(
         create: (_) => NewInspectionController(),
-        child: const NewInspectionScreen(),
+        // This car: the checklist opens for it without a vehicle search.
+        child: NewInspectionScreen(
+          initialVehicle: vehicle == null ? null : vehicleSummaryOf(vehicle),
+        ),
       ),
     );
   }
@@ -157,7 +169,7 @@ class _Scaffold extends StatelessWidget {
         ),
         AsyncData(:final value) => RefreshIndicator(
           onRefresh: controller.refresh,
-          child: _DetailBody(vehicle: value, controller: controller),
+          child: _DetailBody(vehicle: value, controller: controller, user: user),
         ),
       },
     );
@@ -244,9 +256,14 @@ class _ErrorBody extends StatelessWidget {
 }
 
 class _DetailBody extends StatelessWidget {
-  const _DetailBody({required this.vehicle, required this.controller});
+  const _DetailBody({
+    required this.vehicle,
+    required this.controller,
+    required this.user,
+  });
   final Vehicle vehicle;
   final VehicleDetailController controller;
+  final User? user;
 
   @override
   Widget build(BuildContext context) {
@@ -368,12 +385,21 @@ class _DetailBody extends StatelessWidget {
                     const SizedBox(width: 8),
                   ],
                   if (v.customer?.phone != null)
-                    Text(v.customer!.phone!, style: context.textStyles.caption),
+                    PhoneLink(v.customer!.phone!),
                 ],
               ),
             ],
           ),
         ),
+        if (canSeeView(user, 'orders.create')) ...[
+          const SizedBox(height: 12),
+          FilledButton.icon(
+            key: const ValueKey('vehicle_detail_new_order'),
+            onPressed: () => _newOrder(context, v),
+            icon: const Icon(Icons.note_add_outlined),
+            label: const Text('Шинэ засварын хуудас'),
+          ),
+        ],
         const SizedBox(height: 20),
         _HistorySection(controller: controller, fmt: fmt),
         if (controller.vinHistory != null)
@@ -437,6 +463,45 @@ class _VinHistorySection extends StatelessWidget {
   }
 }
 
+/// «Шинэ засварын хуудас» for this car: the create form starts with the car
+/// and its owner picked; the new order opens when it is saved.
+Future<void> _newOrder(BuildContext context, Vehicle vehicle) async {
+  final created = await AppNav.to<ServiceOrderSummary>(
+    CreateOrderScreen(
+      repository: context.read<OrdersRepository>(),
+      initialVehicle: vehicleSummaryOf(vehicle),
+    ),
+  );
+  if (created == null) return;
+  await AppNav.toNamed<void>(AppPages.orderDetail, arguments: created.id);
+}
+
+/// The vehicles-feature [Vehicle] as the order/inspection forms' summary.
+core.VehicleSummary vehicleSummaryOf(Vehicle v) {
+  final owner = v.customer;
+  final ownerId = owner?.id ?? v.customerId;
+  return core.VehicleSummary(
+    id: v.id,
+    plate: v.plate ?? '',
+    vin: v.vin,
+    make: v.make ?? '',
+    model: v.model ?? '',
+    year: v.year,
+    mileage: v.mileage,
+    customerId: ownerId,
+    customer: ownerId == null
+        ? null
+        : core.CustomerSummary(
+            id: ownerId,
+            fullName: owner?.fullName,
+            phone: owner?.phone ?? '',
+            isOrganization: v.ownerIsOrganization,
+          ),
+    isPostpaid: v.isPostpaid,
+    ownerIsOrganization: v.ownerIsOrganization,
+  );
+}
+
 class _HistorySection extends StatelessWidget {
   const _HistorySection({required this.controller, required this.fmt});
   final VehicleDetailController controller;
@@ -473,19 +538,27 @@ class _HistoryList extends StatelessWidget {
             (o) => _HistoryEntry(
               title: o.number != null ? 'Засварын хуудас №${o.number}' : 'Засварын хуудас',
               subtitle: [
-                if (o.status != null) o.status!,
-                if (o.paymentStatus != null) o.paymentStatus!,
+                if (o.status != null) OrderStatus.labelOf(o.status!),
+                if (o.paymentStatus != null)
+                  PaymentStatus.labelOf(o.paymentStatus!),
               ].join(' · '),
               at: o.scheduledAt ?? o.createdAt,
               icon: Icons.receipt_long_outlined,
+              onTap: () => AppNav.toNamed<void>(
+                AppPages.orderDetail,
+                arguments: o.id,
+              ),
             ),
           ),
           ...history.appointments.map(
             (a) => _HistoryEntry(
               title: a.categoryName ?? 'Цаг захиалга',
-              subtitle: a.status ?? '',
+              subtitle: _appointmentStatusLabel(a.status),
               at: a.requestedAt,
               icon: Icons.event_outlined,
+              onTap: () => AppNav.to<void>(
+                AppointmentDetailRoute(appointmentId: a.id),
+              ),
             ),
           ),
         ]..sort((a, b) {
@@ -539,6 +612,7 @@ class _HistoryList extends StatelessWidget {
               padding: const EdgeInsets.only(bottom: AppDimens.paddingSM),
               child: AppCard(
                 padding: const EdgeInsets.all(AppDimens.paddingMD),
+                onTap: e.onTap,
                 child: Row(
                   children: [
                     Container(
@@ -575,6 +649,11 @@ class _HistoryList extends StatelessWidget {
                         ],
                       ),
                     ),
+                    if (e.onTap != null)
+                      Icon(
+                        Icons.chevron_right_rounded,
+                        color: context.colors.textHint,
+                      ),
                   ],
                 ),
               ),
@@ -591,11 +670,23 @@ class _HistoryEntry {
     required this.subtitle,
     required this.at,
     required this.icon,
+    this.onTap,
   });
   final String title;
   final String subtitle;
   final DateTime? at;
   final IconData icon;
+
+  /// Opens the order / appointment the row stands for.
+  final VoidCallback? onTap;
+}
+
+/// History keeps the raw server status; show the Mongolian label, or the raw
+/// value for a status this app version does not know.
+String _appointmentStatusLabel(String? raw) {
+  if (raw == null) return '';
+  final status = AppointmentStatus.fromJson(raw);
+  return status == AppointmentStatus.unknown ? raw : status.label;
 }
 
 class _InfoRow extends StatelessWidget {

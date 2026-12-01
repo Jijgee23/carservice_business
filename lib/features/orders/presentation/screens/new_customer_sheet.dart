@@ -27,20 +27,27 @@ import 'package:carservice_business/core/navigation/app_nav.dart';
 /// `CustomerCreateResult.created`. A 422 is classified by the repository's
 /// typed [Result] — [AppError.fieldErrors] present means validation
 /// (bind to the field), absent means a plan-limit message to show verbatim.
+///
+/// [initialQuery] is what the user had typed in a customer search: digits
+/// prefill the phone, anything else the name, so nothing is typed twice.
 Future<CustomerSummary?> showNewCustomerSheet(
   BuildContext context, {
   CustomersRepository? repository,
+  String? initialQuery,
 }) {
   return AppNav.sheet<CustomerSummary>(
-    _NewCustomerSheet(repository: repository),
+    _NewCustomerSheet(repository: repository, initialQuery: initialQuery),
     backgroundColor: Colors.transparent,
   );
 }
 
+final _phoneLike = RegExp(r'^[\d\s+\-]+$');
+
 class _NewCustomerSheet extends StatefulWidget {
-  const _NewCustomerSheet({this.repository});
+  const _NewCustomerSheet({this.repository, this.initialQuery});
 
   final CustomersRepository? repository;
+  final String? initialQuery;
 
   @override
   State<_NewCustomerSheet> createState() => _NewCustomerSheetState();
@@ -60,6 +67,18 @@ class _NewCustomerSheetState extends State<_NewCustomerSheet>
   bool _saving = false;
   String? _generalError;
   Map<String, String> _fieldErrors = const {};
+
+  @override
+  void initState() {
+    super.initState();
+    final query = widget.initialQuery?.trim() ?? '';
+    if (query.isEmpty) return;
+    if (_phoneLike.hasMatch(query)) {
+      _phoneCtrl.text = query.replaceAll(RegExp(r'[\s\-]'), '');
+    } else {
+      _nameCtrl.text = query;
+    }
+  }
 
   @override
   void dispose() {
@@ -198,6 +217,7 @@ class _NewCustomerSheetState extends State<_NewCustomerSheet>
                       textCapitalization: TextCapitalization.words,
                       errorText: _fieldErrors['fullName'],
                       maxLength: 100,
+                      textInputAction: TextInputAction.next,
                     ),
                     const SizedBox(height: 12),
 
@@ -208,6 +228,10 @@ class _NewCustomerSheetState extends State<_NewCustomerSheet>
                       keyboardType: TextInputType.phone,
                       validator: phoneValidator,
                       errorText: _fieldErrors['phone'],
+                      textInputAction: TextInputAction.next,
+                      // The one required field: ready to type unless the
+                      // search already filled it.
+                      autofocus: _phoneCtrl.text.isEmpty,
                     ),
                     const SizedBox(height: 12),
 
@@ -220,6 +244,8 @@ class _NewCustomerSheetState extends State<_NewCustomerSheet>
                           ? null
                           : AppValidators.email(v),
                       errorText: _fieldErrors['email'],
+                      textInputAction: TextInputAction.done,
+                      onSubmitted: _saving ? null : (_) => _save(),
                     ),
                   ],
                 ),
@@ -266,6 +292,9 @@ class _Field extends StatelessWidget {
   final TextCapitalization textCapitalization;
   final String? errorText;
   final int? maxLength;
+  final TextInputAction? textInputAction;
+  final bool autofocus;
+  final ValueChanged<String>? onSubmitted;
 
   const _Field({
     required this.label,
@@ -276,6 +305,9 @@ class _Field extends StatelessWidget {
     this.textCapitalization = TextCapitalization.none,
     this.errorText,
     this.maxLength,
+    this.textInputAction,
+    this.autofocus = false,
+    this.onSubmitted,
   });
 
   @override
@@ -299,6 +331,9 @@ class _Field extends StatelessWidget {
           validator: validator,
           style: context.textStyles.body,
           maxLength: maxLength,
+          textInputAction: textInputAction,
+          autofocus: autofocus,
+          onFieldSubmitted: onSubmitted,
           decoration: InputDecoration(
             hintText: hint,
             errorText: errorText,

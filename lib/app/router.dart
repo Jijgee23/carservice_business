@@ -502,7 +502,12 @@ GoRouter buildRouter(AuthController authController) {
 
       // Search is a global utility (top-bar action on every tab), not a
       // navigation destination, so it lives above the shell like Profile.
-      GoRoute(path: AppRoutes.search, builder: (_, _) => const SearchScreen()),
+      GoRoute(
+        path: AppRoutes.search,
+        builder: (_, state) => SearchScreen(
+          initialTab: SearchTab.fromQuery(state.uri.queryParameters['tab']),
+        ),
+      ),
 
       StatefulShellRoute.indexedStack(
         builder: (context, state, navigationShell) =>
