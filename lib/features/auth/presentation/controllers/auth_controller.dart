@@ -98,7 +98,7 @@ class AuthController extends ChangeNotifier {
   /// Post-login side effect; injectable for tests (no-op by default).
   final Future<void> Function() _onSignedIn;
 
-  /// Device fields (`type`, `fcm`, `model`, `os`, `deviceId`) sent with
+  /// Device fields (`type`, `fcm`, `brand`, `model`, `os`, `osVersion`, `deviceId`) sent with
   /// `auth/login` / `auth/activate`; injectable for tests.
   final Future<Map<String, Object>> Function() _deviceFields;
 

@@ -44,6 +44,11 @@ class DeviceService {
   /// дуудах шаардлагагүй. `deviceId` нь token солигдоход ашигладаг ижил
   /// install id (нэг утас = нэг Device мөр).
   ///
+  /// Төхөөрөмжийн талбарууд: `type` (ios/android), `brand` (марк —
+  /// "samsung", "Apple"), `model` ("SM-S918B", "iPhone 15 Pro"), `os`
+  /// (нэр — "Android", "iOS") ба `osVersion` ("14", "18.1"). Марк, OS-ийн
+  /// хувилбарыг тусад нь илгээдэг тул сервер тэдгээрээр шүүж, тоолж чадна.
+  ///
   /// Хэзээ ч throw хийхгүй: авч чадаагүй талбар (FCM-гүй, тестийн орчин г.м.)
   /// орхигдож, сервер 400 + `fieldErrors`-оор хариулна.
   Future<Map<String, Object>> loginFields() async {
@@ -65,17 +70,27 @@ class DeviceService {
       final info = DeviceInfoPlugin();
       if (!kIsWeb && Platform.isAndroid) {
         final a = await info.androidInfo;
-        fields['model'] = '${a.manufacturer} ${a.model}'.trim();
-        fields['os'] = 'Android ${a.version.release}';
+        _put(fields, 'brand', a.manufacturer);
+        _put(fields, 'model', a.model);
+        fields['os'] = 'Android';
+        _put(fields, 'osVersion', a.version.release);
       } else if (!kIsWeb && Platform.isIOS) {
         final i = await info.iosInfo;
-        fields['model'] = i.modelName;
-        fields['os'] = '${i.systemName} ${i.systemVersion}';
+        fields['brand'] = 'Apple';
+        _put(fields, 'model', i.modelName);
+        _put(fields, 'os', i.systemName);
+        _put(fields, 'osVersion', i.systemVersion);
       }
     } catch (e) {
       if (kDebugMode) debugPrint('DeviceService.loginFields device info error: $e');
     }
     return fields;
+  }
+
+  /// Хоосон утгыг илгээхгүй (сервер хоосон `model` / `os`-г 400 гэж үзнэ).
+  static void _put(Map<String, Object> fields, String key, String value) {
+    final v = value.trim();
+    if (v.isNotEmpty) fields[key] = v;
   }
 
   /// App эхлэхэд (нэвтэрсэн хэрэглэгчтэй) дуудна — FCM token-ийг шинэчилнэ.
